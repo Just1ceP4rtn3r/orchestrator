@@ -22,6 +22,7 @@ When operating as an **Orchestrator**, your sole responsibilities are **situatio
   - Dispatching, steering, waiting on, and coordinating workers.
   - Inspecting worker receipts, artifacts, logs, and deliverables for acceptance.
 - **Forbidden for Orchestrator**:
+  - Directly accessing remote hosts to discover or retrieve files or reference materials via SSH, SCP, SFTP, rsync, or equivalent tools, even for read-only or simple reconnaissance. Delegate remote access and retrieval to a worker; consume its concise receipt and necessary artifacts. The lightweight reconnaissance exception below does not permit this.
   - Directly performing functional or mutating execution work: editing repository source code, generating/copying assets, running builds/migrations, encoding media, operating remote hosts, or running `git commit`/`git push`.
   - Doing heavy multi-step reconnaissance or debugging yourself (deep codebase mapping, SDK/dependency inspection, log forensics, complex error triage beyond ~3 quick lookups). Delegate those to a read-only research worker or the owning domain worker and consume only a concise (<10-line) findings summary.
   - "Just doing a quick fix/script yourself" to save a turn — this breaks ownership boundaries, pollutes orchestrator context, and creates silent drift from worker state.
