@@ -61,11 +61,17 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
   - `verification` (commands run, pass/fail counts, diagnostic warnings, objective metrics)
   - `cleanup` (proof that temporary processes/ports/files were cleaned up, when applicable)
   - `openIssues` / `scopeLimits` (what was verified vs. not verified)
-- For Codex app-server workers, dispatch with the sibling codex-app-server skill’s `send --no-wait` and keep each returned thread ID and turn ID. Use one attached tool call (or a runner with completion notifications) to wait for the first assigned turn to stop:
+- For Codex app-server workers, dispatch once with the sibling skill's `send --no-wait` and keep each returned thread ID and turn ID. The orchestrator then starts and checks its bus. Workers who need the bus check and reuse it. A waiting `send` requires the bus to be started first.
   ```sh
-  ./scripts/wait-any-turn.py --timeout 900 "$thread_a/$turn_a" "$thread_b/$turn_b"
+  cli=~/.agents/skills/codex-app-server/scripts/codex_app_server.py
+  bus=~/.agents/skills/codex-app-server/scripts/mqtt_bus.py
+  python3 -B "$cli" send "$thread_a" @/path/to/brief-a.md --no-wait --json
+  python3 -B "$cli" send "$thread_b" @/path/to/brief-b.md --no-wait --json
+  python3 -B "$bus" start
+  python3 -B "$bus" check
+  python3 -B "$cli" wait-any "$thread_a/$turn_a" "$thread_b/$turn_b" --timeout 900 --json
   ```
-  A completed, failed, or interrupted turn returns control immediately. Inspect that worker’s reply or error, remove the returned pair, and wait again on the remaining assignments. An already finished turn returns on attachment. On a watcher error, check the daemon and reattach to the same IDs. A terminal turn can still require follow-up work.
+  Run one attached wait for the remaining pairs. Inspect each returned reply or error, remove that pair, and wait again. On a watcher error, check the bus and reattach to the same IDs. When all consumers finish, the owner runs `python3 -B "$bus" stop` and verifies that the broker, bridge, and listener are gone.
 - Use native worker notifications when provided by the host. For workers that can only publish files, use `./scripts/wait-receipts.py --any --timeout 900` with unique receipt paths. Omit `--any` for an explicit all-worker barrier. Never schedule model turns to poll.
 
 ---

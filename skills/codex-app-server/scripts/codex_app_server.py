@@ -3,17 +3,35 @@
 import argparse
 import base64
 import json
+import math
 import os
-import select
 import socket
 import struct
 import sys
 import time
+import tempfile
+import uuid
+from pathlib import Path
+import mqtt_bus
 
 DEFAULT_SOCKET = os.environ.get(
     "CODEX_APP_SERVER_SOCKET",
     os.path.expanduser("~/.codex/app-server-control/app-server-control.sock"),
 )
+
+
+TERMINAL = {"completed", "failed", "interrupted"}
+JOURNAL_DIR = mqtt_bus.ROOT / 'logs/dispatch'
+
+
+class CommandError(RuntimeError):
+    def __init__(self, code, **details):
+        super().__init__(code)
+        self.details = {"error": code, **details}
+
+
+class RpcError(RuntimeError):
+    pass
 
 
 class AppServerClient:
@@ -30,13 +48,21 @@ class AppServerClient:
         self.notifications = []
 
     def connect(self):
+        try:
+            return self._connect()
+        except Exception:
+            self.close()
+            raise
+
+    def _connect(self):
         if not os.path.exists(self.sock_path):
             raise FileNotFoundError(
                 f"Codex app-server socket not found at {self.sock_path}. "
                 "Verify the Codex daemon is running or pass --socket."
             )
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
+        deadline = time.monotonic() + self.timeout
+        self._set_deadline(deadline)
         self.sock.connect(self.sock_path)
 
         key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -48,9 +74,11 @@ class AppServerClient:
             f"Sec-WebSocket-Key: {key}\r\n"
             "Sec-WebSocket-Version: 13\r\n\r\n"
         ).encode("ascii")
+        self._set_deadline(deadline)
         self.sock.sendall(req)
 
         while b"\r\n\r\n" not in self.buf:
+            self._set_deadline(deadline)
             chunk = self.sock.recv(4096)
             if not chunk:
                 raise RuntimeError("EOF during WebSocket handshake")
@@ -73,28 +101,23 @@ class AppServerClient:
         return init_res
 
     def close(self):
-        if self.sock:
-            try:
-                self._ws_send_frame(0x8, b"")
-            except Exception:
-                pass
+        if self.sock is not None:
             try:
                 self.sock.close()
-            except Exception:
-                pass
-            self.sock = None
+            finally:
+                self.sock = None
+                self.buf.clear()
 
-    def _read_exact(self, n, timeout=None):
-        deadline = None if timeout is None else (time.monotonic() + timeout)
+    def _set_deadline(self, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("WebSocket deadline exceeded")
+        self.sock.settimeout(remaining)
+
+    def _read_exact(self, n, deadline):
         while len(self.buf) < n:
-            if deadline is not None:
-                rem = deadline - time.monotonic()
-                if rem <= 0:
-                    raise TimeoutError("Timed out waiting for WebSocket bytes")
-                ready, _, _ = select.select([self.sock], [], [], min(rem, 1.0))
-                if not ready:
-                    continue
-            chunk = self.sock.recv(max(4096, n - len(self.buf)))
+            self._set_deadline(deadline)
+            chunk = self.sock.recv(min(65536, max(4096, n - len(self.buf))))
             if not chunk:
                 raise EOFError("WebSocket closed by daemon")
             self.buf.extend(chunk)
@@ -118,24 +141,26 @@ class AppServerClient:
         masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
         self.sock.sendall(bytes(hdr) + masked)
 
-    def _ws_recv_text(self, timeout=None):
+    def _ws_recv_text(self, deadline):
         fragments = bytearray()
         while True:
-            b1, b2 = self._read_exact(2, timeout=timeout)
+            self._set_deadline(deadline)
+            b1, b2 = self._read_exact(2, deadline=deadline)
             fin = (b1 & 0x80) != 0
             opcode = b1 & 0x0F
             masked = (b2 & 0x80) != 0
             length = b2 & 0x7F
             if length == 126:
-                length = struct.unpack("!H", self._read_exact(2, timeout=timeout))[0]
+                length = struct.unpack("!H", self._read_exact(2, deadline=deadline))[0]
             elif length == 127:
-                length = struct.unpack("!Q", self._read_exact(8, timeout=timeout))[0]
-            mask_key = self._read_exact(4, timeout=timeout) if masked else None
-            payload = self._read_exact(length, timeout=timeout) if length else b""
+                length = struct.unpack("!Q", self._read_exact(8, deadline=deadline))[0]
+            mask_key = self._read_exact(4, deadline=deadline) if masked else None
+            payload = self._read_exact(length, deadline=deadline) if length else b""
             if masked:
                 payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
 
             if opcode == 0x9:  # Ping
+                self._set_deadline(deadline)
                 self._ws_send_frame(0xA, payload)
                 continue
             if opcode == 0xA:  # Pong
@@ -154,27 +179,30 @@ class AppServerClient:
     def send_json(self, obj):
         self._ws_send_frame(0x1, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
-    def recv_json(self, timeout=None):
-        return json.loads(self._ws_recv_text(timeout=timeout))
-
     def notify(self, method, params):
         self.send_json({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def request(self, method, params, timeout=30.0):
+    def request(self, method, params, timeout=None):
         req_id = self.next_id
         self.next_id += 1
-        self.send_json({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
-        deadline = time.monotonic() + timeout
-        while True:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                raise TimeoutError(f"Timed out waiting for RPC response to {method}")
-            msg = self.recv_json(timeout=rem)
-            if msg.get("id") == req_id:
-                if "error" in msg:
-                    raise RuntimeError(f"RPC {method} error: {json.dumps(msg['error'], ensure_ascii=False)}")
-                return msg.get("result")
-            self.notifications.append(msg)
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+        try:
+            self._set_deadline(deadline)
+            self.send_json({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+            while True:
+                self._set_deadline(deadline)
+                msg = json.loads(self._ws_recv_text(deadline))
+                if msg.get("id") == req_id:
+                    if "error" in msg:
+                        raise RpcError(f"RPC {method} error: {msg['error']}")
+                    return msg["result"]
+                if len(self.notifications) < 100:
+                    self.notifications.append(msg)
+        except RpcError:
+            raise
+        except Exception:
+            self.close()
+            raise
 
 
 def load_text(arg: str) -> str:
@@ -196,118 +224,90 @@ def _extract_item_text(item) -> str:
     return ""
 
 
-def _resolve_active_turn_id(client: AppServerClient, thread_id: str):
-    turns = client.request("thread/turns/list", {"threadId": thread_id, "limit": 5}).get("data", [])
-    for turn in reversed(turns):
-        if turn.get("status") == "inProgress":
-            return turn.get("id")
-    return turns[-1].get("id") if turns else None
+def _page_items(client, method, params):
+    cursors = set()
+    params = {"limit": 100, **params}
+    while True:
+        page = client.request(method, params)
+        yield from page["data"]
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return
+        if cursor in cursors:
+            raise RuntimeError("Repeated app-server pagination cursor")
+        cursors.add(cursor)
+        params = {**params, "cursor": cursor}
 
 
-def _read_latest_reply(client: AppServerClient, thread_id: str, turn_id=None):
-    turns = client.request("thread/turns/list", {"threadId": thread_id, "limit": 5}).get("data", [])
-    target = None
-    if turn_id:
-        for t in reversed(turns):
-            if t.get("id") == turn_id:
-                target = t
-                break
-    if target is None and turns:
-        target = turns[-1]
-    tid = (target or {}).get("id") or turn_id
-    items = client.request("thread/items/list", {"threadId": thread_id, "turnId": tid}).get("data", []) if tid else []
-    msgs = [_extract_item_text(it) for it in items if it.get("type") == "agentMessage"]
+def find_turn(client, thread, turn):
+    """Read the exact turn across newest-first pages, or raise if absent."""
+    for candidate in _page_items(client, "thread/turns/list", {"threadId": thread}):
+        if turn is None or candidate["id"] == turn:
+            return candidate
+    raise CommandError("turn_not_found", threadId=thread, turnId=turn)
+
+
+def _resolve_active_turn_id(client, thread_id):
+    turns = _page_items(client, "thread/turns/list", {"threadId": thread_id})
+    latest = next(turns, None)
+    if latest is None:
+        return None
+    if latest.get("status") == "inProgress":
+        return latest["id"]
+    return next((t["id"] for t in turns if t.get("status") == "inProgress"), latest["id"])
+
+
+def _read_latest_reply(client, thread_id, turn_id=None):
+    target = find_turn(client, thread_id, turn_id)
+    tid = target["id"]
+    final = legacy = None
+    for entry in _page_items(client, "thread/items/list", {"threadId": thread_id, "turnId": tid}):
+        if "item" in entry and entry.get("turnId") != tid:
+            continue
+        item = entry.get("item", entry)
+        if item.get("type") != "agentMessage":
+            continue
+        phase = item.get("phase")
+        if phase == "final_answer":
+            final = item
+        elif phase is None:
+            legacy = item
+    message = final if final is not None else legacy
     return {
         "threadId": thread_id,
         "turnId": tid,
-        "status": (target or {}).get("status") or "completed",
-        "error": (target or {}).get("error"),
-        "reply": msgs[-1] if msgs else "",
+        "status": target["status"],
+        "error": target.get("error"),
+        "reply": _extract_item_text(message),
+        "phase": message.get("phase") if message is not None else None,
     }
 
 
-def _wait_for_turn_completion(client: AppServerClient, thread_id: str, turn_id=None, timeout=600.0, stream_deltas=False):
-    deadline = time.monotonic() + timeout
-    deltas = []
-    final_messages = []
-    completed_turn = None
-
-    queue = list(client.notifications)
-    client.notifications.clear()
-
-    while True:
-        if queue:
-            msg = queue.pop(0)
-        else:
-            rem = deadline - time.monotonic()
-            if rem <= 0:
-                raise TimeoutError(f"Timed out after {timeout}s waiting for turn/completed on {thread_id}")
-            msg = client.recv_json(timeout=rem)
-
-        method = msg.get("method")
-        params = msg.get("params") or {}
-        if params.get("threadId") and params.get("threadId") != thread_id:
-            continue
-
-        if method == "turn/started":
-            t = params.get("turn") or {}
-            if turn_id is None and t.get("id"):
-                turn_id = t["id"]
-        elif method == "item/agentMessage/delta":
-            delta = params.get("delta") or ""
-            deltas.append(delta)
-            if stream_deltas:
-                sys.stderr.write(delta)
-                sys.stderr.flush()
-        elif method == "item/completed":
-            item = params.get("item") or {}
-            if item.get("type") == "agentMessage":
-                txt = _extract_item_text(item)
-                if txt:
-                    final_messages.append(txt)
-        elif method == "turn/completed":
-            t = params.get("turn") or {}
-            if turn_id is None or t.get("id") == turn_id or params.get("turnId") == turn_id:
-                completed_turn = t
-                break
-        elif method == "thread/status/changed":
-            st = params.get("status") or {}
-            if st.get("type") == "systemError":
-                raise RuntimeError(f"Thread entered systemError: {json.dumps(st, ensure_ascii=False)}")
-
-    reply = final_messages[-1] if final_messages else "".join(deltas)
-    return {
-        "threadId": thread_id,
-        "turnId": (completed_turn or {}).get("id") or turn_id,
-        "status": (completed_turn or {}).get("status"),
-        "error": (completed_turn or {}).get("error"),
-        "reply": reply,
-    }
+def _terminal_reply(client, thread_id, turn_id):
+    result = _read_latest_reply(client, thread_id, turn_id)
+    if result["status"] not in TERMINAL:
+        raise CommandError("turn_not_terminal", threadId=thread_id, turnId=turn_id,
+                           status=result["status"])
+    return result
 
 
-def _poll_until_idle(client: AppServerClient, thread_id: str, turn_id=None, timeout=600.0, stream_deltas=False):
-    """Fallback when a brand-new 0-turn thread had no rollout file yet during initial thread/resume."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            client.request("thread/resume", {"threadId": thread_id, "excludeTurns": True})
-            st = (client.request("thread/read", {"threadId": thread_id}).get("thread") or {}).get("status") or {}
-            if st.get("type") == "idle":
-                break
-            return _wait_for_turn_completion(
-                client,
-                thread_id,
-                turn_id=turn_id,
-                timeout=max(5.0, deadline - time.monotonic()),
-                stream_deltas=stream_deltas,
-            )
-        except Exception:
-            pass
-        st = (client.request("thread/read", {"threadId": thread_id}).get("thread") or {}).get("status") or {}
-        if st.get("type") == "idle":
-            break
-        time.sleep(1.0)
-    return _read_latest_reply(client, thread_id, turn_id=turn_id)
+def _wait_for_turn_completion(client, thread_id, turn_id=None, timeout=600, stream_deltas=False):
+    if turn_id is None:
+        turn_id = _resolve_active_turn_id(client, thread_id)
+    if not turn_id:
+        raise CommandError("turn_not_found", threadId=thread_id, turnId=turn_id)
+    try:
+        find_turn(client, thread_id, turn_id)
+        mqtt_bus.wait(client.sock_path, thread_id, turn_id, timeout)
+        return _terminal_reply(client, thread_id, turn_id)
+    except CommandError:
+        raise
+    except TimeoutError:
+        raise CommandError("wait_timeout", threadId=thread_id, turnId=turn_id,
+                           interrupted=False) from None
+    except Exception as exc:
+        raise CommandError("wait_failed", threadId=thread_id, turnId=turn_id,
+                           cause=type(exc).__name__) from None
 
 
 def _subscribe_thread(client: AppServerClient, thread_id: str) -> bool:
@@ -355,7 +355,7 @@ def cmd_read(client: AppServerClient, args):
     latest = None
     turn_list = turns.get("data", [])
     if turn_list:
-        latest = _read_latest_reply(client, args.thread_id, turn_id=turn_list[-1].get("id"))
+        latest = _read_latest_reply(client, args.thread_id, turn_id=turn_list[0]["id"])
     print(json.dumps({"thread": meta.get("thread"), "turns": turn_list, "latest": latest}, ensure_ascii=False, indent=2))
 
 
@@ -369,62 +369,121 @@ def cmd_start(client: AppServerClient, args):
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
-def cmd_send(client: AppServerClient, args):
-    prompt = load_text(args.prompt)
-    subscribed = _subscribe_thread(client, args.thread_id)
-    client.notifications.clear()
+def _write_journal(path, record):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+        candidate = Path(out.name)
+        try:
+            json.dump(record, out, separators=(",", ":"))
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(candidate, path)
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            candidate.unlink(missing_ok=True)
 
-    turn_params = {
-        "threadId": args.thread_id,
-        "input": [{"type": "text", "text": prompt}],
-    }
+
+def _print_result(result, args):
+    print(json.dumps(result, ensure_ascii=False, separators=(",", ":")) if args.json else result["reply"])
+    if result["status"] != "completed":
+        raise SystemExit(2)
+
+
+def cmd_send(client, args):
+    if not args.no_wait:
+        try:
+            mqtt_bus.check()
+        except Exception as exc:
+            raise CommandError("bus_unhealthy", threadId=args.thread_id,
+                               cause=type(exc).__name__, dispatched=False) from None
+
+    params = {"threadId": args.thread_id, "input": [{"type": "text", "text": load_text(args.prompt)}]}
     if args.cwd:
-        turn_params["cwd"] = os.path.abspath(args.cwd)
+        params["cwd"] = os.path.abspath(args.cwd)
 
-    start_res = client.request("turn/start", turn_params)
-    turn_id = (start_res.get("turn") or {}).get("id") if isinstance(start_res, dict) else None
-
+    journal_dir = Path(os.environ.get("CODEX_DISPATCH_JOURNAL_DIR", JOURNAL_DIR))
+    journal_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dispatch_id = uuid.uuid4().hex
+    path = journal_dir / (dispatch_id + ".json")
+    record = {"dispatchId": dispatch_id, "threadId": args.thread_id,
+              "turnId": None, "status": "dispatching"}
+    _write_journal(path, record)
+    details = {"threadId": args.thread_id, "journal": str(path)}
+    turn_id = None
+    try:
+        response = client.request("turn/start", params)
+        turn_id = response["turn"]["id"]
+        if not isinstance(turn_id, str) or not turn_id:
+            turn_id = None
+            raise ValueError("Invalid turn ID")
+        _write_journal(path, dict(record, turnId=turn_id, status="started"))
+    except RpcError:
+        try:
+            _write_journal(path, dict(record, status="rejected"))
+        except OSError:
+            raise CommandError("dispatch_journal_failed", **details) from None
+        raise CommandError("dispatch_rejected", **details) from None
+    except (Exception, KeyboardInterrupt) as exc:
+        raise CommandError("dispatch_uncertain", **details, turnId=turn_id,
+                           cause=type(exc).__name__) from None
+    try:
+        mqtt_bus.register(client.sock_path, args.thread_id, turn_id)
+    except Exception as exc:
+        raise CommandError("watch_registration_failed", **details, turnId=turn_id,
+                           cause=type(exc).__name__) from None
     if args.no_wait:
-        print(json.dumps({"threadId": args.thread_id, "turnId": turn_id, "started": True}, ensure_ascii=False))
+        print(json.dumps({**details, "turnId": turn_id, "started": True}, separators=(",", ":")))
         return
-
-    if subscribed:
-        result = _wait_for_turn_completion(
-            client, args.thread_id, turn_id=turn_id, timeout=args.timeout, stream_deltas=args.stream
-        )
-    else:
-        result = _poll_until_idle(
-            client, args.thread_id, turn_id=turn_id, timeout=args.timeout, stream_deltas=args.stream
-        )
-
-    if args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        print(result["reply"])
-    if result.get("status") not in (None, "completed"):
-        sys.exit(2)
+    try:
+        result = _wait_for_turn_completion(client, args.thread_id, turn_id, args.timeout)
+    except CommandError as exc:
+        exc.details["journal"] = str(path)
+        raise
+    _print_result(result, args)
 
 
-def cmd_wait(client: AppServerClient, args):
-    subscribed = _subscribe_thread(client, args.thread_id)
-    st = (client.request("thread/read", {"threadId": args.thread_id}).get("thread") or {}).get("status") or {}
-    if st.get("type") == "idle":
-        result = _read_latest_reply(client, args.thread_id, turn_id=args.turn_id)
-    elif subscribed:
-        result = _wait_for_turn_completion(
-            client, args.thread_id, turn_id=args.turn_id, timeout=args.timeout, stream_deltas=args.stream
-        )
-    else:
-        result = _poll_until_idle(
-            client, args.thread_id, turn_id=args.turn_id, timeout=args.timeout, stream_deltas=args.stream
-        )
+def cmd_wait(client, args):
+    _print_result(_wait_for_turn_completion(client, args.thread_id, args.turn_id, args.timeout), args)
 
-    if args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        print(result["reply"])
-    if result.get("status") not in (None, "completed"):
-        sys.exit(2)
+
+def positive_timeout(value):
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("timeout must be finite and positive")
+    return seconds
+
+
+def parse_pair(value):
+    thread, sep, turn = value.partition("/")
+    if not sep or not thread or not turn or "/" in turn:
+        raise argparse.ArgumentTypeError("expected THREAD/TURN")
+    return thread, turn
+
+
+def cmd_wait_any(client, args):
+    pairs = args.pairs
+    try:
+        thread, turn = mqtt_bus.wait_any(client.sock_path, pairs, args.timeout)
+    except TimeoutError:
+        raise CommandError("wait_timeout", pairs=pairs, interrupted=False) from None
+    except Exception as exc:
+        raise CommandError("wait_failed", pairs=pairs, cause=type(exc).__name__) from None
+    if (thread, turn) not in pairs:
+        raise CommandError("unexpected_wake", threadId=thread, turnId=turn)
+    try:
+        result = _terminal_reply(client, thread, turn)
+    except CommandError:
+        raise
+    except Exception as exc:
+        raise CommandError("result_read_failed", threadId=thread, turnId=turn,
+                           cause=type(exc).__name__) from None
+    if not args.full and len(result["reply"]) > 1500:
+        result["reply"] = result["reply"][:1500]
+        result["truncated"] = True
+    _print_result(result, args)
 
 
 def cmd_steer(client: AppServerClient, args):
@@ -472,17 +531,23 @@ def main():
     p_send.add_argument("thread_id")
     p_send.add_argument("prompt", help="Prompt text or @/path/to/file")
     p_send.add_argument("--cwd", help="Optional cwd override for this turn")
-    p_send.add_argument("--timeout", type=float, default=600.0)
+    p_send.add_argument("--timeout", type=positive_timeout, default=600.0)
     p_send.add_argument("--no-wait", action="store_true")
-    p_send.add_argument("--stream", action="store_true", help="Stream delta chunks to stderr")
+    p_send.add_argument("--stream", action="store_true", help="Deprecated: MQTT mode returns final replies only")
     p_send.add_argument("--json", action="store_true", help="Output structured JSON")
 
     p_wait = sub.add_parser("wait", help="Wait for an active turn on a thread to complete")
     p_wait.add_argument("thread_id")
     p_wait.add_argument("--turn-id", help="Optional expected turnId")
-    p_wait.add_argument("--timeout", type=float, default=600.0)
+    p_wait.add_argument("--timeout", type=positive_timeout, default=600.0)
     p_wait.add_argument("--stream", action="store_true")
     p_wait.add_argument("--json", action="store_true")
+
+    p_any = sub.add_parser("wait-any", help="Wait for any exact THREAD/TURN pair")
+    p_any.add_argument("pairs", nargs="+", type=parse_pair)
+    p_any.add_argument("--timeout", type=positive_timeout, default=600.0)
+    p_any.add_argument("--json", action="store_true")
+    p_any.add_argument("--full", action="store_true", help="Return the entire final reply")
 
     p_steer = sub.add_parser("steer", help="Send mid-turn guidance to an active turn")
     p_steer.add_argument("thread_id")
@@ -503,10 +568,24 @@ def main():
             "start": cmd_start,
             "send": cmd_send,
             "wait": cmd_wait,
+            "wait-any": cmd_wait_any,
             "steer": cmd_steer,
             "interrupt": cmd_interrupt,
         }
         handlers[args.cmd](client, args)
+    except CommandError as exc:
+        print(json.dumps(exc.details, separators=(",", ":")), file=sys.stderr)
+        raise SystemExit(1) from None
+    except (Exception, KeyboardInterrupt) as exc:
+        details = {"error": type(exc).__name__, "command": args.cmd}
+        for attr, key in (("thread_id", "threadId"), ("turn_id", "turnId"), ("pairs", "pairs")):
+            value = getattr(args, attr, None)
+            if value is not None:
+                details[key] = value
+        if args.cmd == "start":
+            details["outcome"] = "uncertain" if client.next_id > 2 else "not_dispatched"
+        print(json.dumps(details, separators=(",", ":")), file=sys.stderr)
+        raise SystemExit(1) from None
     finally:
         client.close()
 

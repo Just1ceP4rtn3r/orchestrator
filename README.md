@@ -1,8 +1,8 @@
 # Orchestrator
 
-Coordinate parallel Codex workers and collect their results. The two skills use Python 3 and its standard library.
+Coordinate parallel Codex workers and collect their results. The skills use Python 3. App-server completion waits also require Mosquitto, its publish/subscribe clients, and `lsof`.
 
-- `skills/orchestrator/` contains the delegation playbook, a worker-turn listener, and a file receipt watcher.
+- `skills/orchestrator/` contains the delegation playbook, a compatibility command for worker-turn waits, and a file receipt watcher.
 - `skills/codex-app-server/` contains a CLI and protocol reference for controlling workers through the local Codex app-server socket.
 
 ## Install
@@ -24,10 +24,17 @@ Give each worker a unique JSON output path. This command waits for both valid re
 
 ## Control a worker
 
-With the managed Codex app-server running, list its threads, choose a loaded thread ID, and send it a brief.
+With Codex app-server running, list loaded threads and dispatch a brief per worker. Keep the exact turn IDs returned by the dispatches.
 
 ```sh
 client=~/.agents/skills/codex-app-server/scripts/codex_app_server.py
-python3 "$client" list
-python3 "$client" send "$thread_id" @brief.md --json --timeout 900
+bus=~/.agents/skills/codex-app-server/scripts/mqtt_bus.py
+python3 -B "$client" list
+python3 -B "$client" send "$thread_a" @brief-a.md --no-wait --json
+python3 -B "$client" send "$thread_b" @brief-b.md --no-wait --json
+python3 -B "$bus" start
+python3 -B "$bus" check
+python3 -B "$client" wait-any "$thread_a/$turn_a" "$thread_b/$turn_b" --timeout 900 --json
 ```
+
+Remove the returned pair and repeat with the remaining pairs. The orchestrator owns the bus and runs `python3 -B "$bus" stop` after all consumers finish. A waiting `send` requires the bus to be started first.
