@@ -5,11 +5,21 @@ description: Dispatch work to Codex sessions over the local app-server socket an
 
 # Codex app-server and MQTT
 
+## Mandatory first step: discover and select workers
+
+Whenever `codex-app-server` is enabled, the **first step before any dispatch** is to discover existing available workers and let the user choose which ones to use:
+
+1. Prioritize user-specified locations first (for example, panes in the same tmux session/window via `tmux list-panes`).
+2. Inspect each candidate `codex` process's `CODEX_HOME` environment variable (never assume every pane uses `~/.codex`; workers may run under custom `CODEX_HOME` directories) and run `list` with `--socket "$CODEX_HOME/app-server-control/app-server-control.sock"` against every relevant socket.
+3. Map each candidate with its tmux pane (if any), `CODEX_HOME` / socket, thread ID, status (`idle`/`active`), working directory (`cwd`), and title/preview.
+4. Present the discovered candidates to the user as selectable options (e.g., via `ask_question` / `AskUserQuestion` with multi-select when multiple workers are needed, or a concise numbered list if no interactive prompt tool is available) so the user decides which workers to assign.
+5. **Strict prohibition**: NEVER spawn or start a new worker thread (`codex_app_server.py start`, a new tmux pane, or a headless thread) on your own—not even as a fallback if a selected thread errors or looks uninitialized. If no suitable worker is available or a selected worker fails, report the issue and ask the user to pick another existing worker or explicitly approve creating one.
+
 ## Orchestrate with short receipts
 
-1. Dispatch each assignment once with `send --no-wait`. Keep each returned thread and turn ID. Ask workers for receipts of at most eight lines with the outcome, artifact paths, checks, and limits.
+1. After the user selects the target worker(s) in the discovery step above, dispatch each assignment once with `send --no-wait` (passing `--socket` for any worker not on the default socket). Keep each returned thread and turn ID. Ask workers for receipts of at most eight lines with the outcome, artifact paths, checks, and limits.
 2. The orchestrator starts and checks the shared bus after dispatch. Workers who need to wait check and reuse that bus. The owner handles startup and shutdown.
-3. Run one blocking `wait-any` for the remaining pairs. Process the returned pair, remove it, and repeat with the remaining set. Avoid model-driven polling, status loops, and full thread-history reads.
+3. Run one blocking `wait-any` for the remaining pairs on each socket (a single `wait-any` invocation binds to one `--socket` / `CODEX_APP_SERVER_SOCKET`). Process the returned pair, remove it, and repeat with the remaining set. Avoid model-driven polling, status loops, and full thread-history reads.
 4. After consumers exit, the owner stops the bus and verifies the processes and listener are gone. Only the owner installs a cleanup trap. If stop refuses because a waiter is active, let the waiter finish or exit it through its owner before retrying.
 
 ```bash
@@ -35,14 +45,14 @@ MQTT carries completion hints. The client reads the exact terminal result and fi
 
 ## Inspect and control a worker
 
-Use `list` to discover loaded and recent threads. When matching a loaded thread to a tmux pane, compare its working directory, name, and preview. For fresh zero-turn sessions, compare thread capability file timestamps in `~/.codex/tui-thread-reference-capabilities/` with pane start times.
+Use `list` to discover loaded and recent threads. When matching a loaded thread to a tmux pane, compare its working directory, name, and preview. For fresh zero-turn sessions, compare thread capability file timestamps in `$CODEX_HOME/tui-thread-reference-capabilities/` with pane start times.
 
 ```bash
 python3 -B "$CLI" read THREAD --turns 3
 python3 -B "$CLI" wait THREAD --turn-id TURN --timeout 600 --json
 python3 -B "$CLI" steer THREAD @/absolute/path/adjustment.txt --turn-id TURN
 python3 -B "$CLI" interrupt THREAD --turn-id TURN
-python3 -B "$CLI" start --cwd /path/to/workspace
+python3 -B "$CLI" start --cwd /path/to/workspace  # ONLY when the user explicitly asks to create a new worker; never call autonomously
 ```
 
 Use a file for a technical brief or steering message to avoid shell expansion. After macOS sleep or a long delay, compare artifact timestamps or inspect the pane before treating a turn as stalled. Reattach to its exact IDs after a timeout.
