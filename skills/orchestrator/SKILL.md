@@ -32,16 +32,28 @@ When operating as an **Orchestrator**, your sole responsibilities are **situatio
 
 ## 2. Contract-First Decomposition & Disjoint Ownership
 
-Before dispatching parallel workers, lock explicit contracts and guarantee zero write conflicts:
+Before dispatching workers, eliminate all ambiguity, lock explicit contracts, and guarantee zero write conflicts:
 
-1. **Assign mutually exclusive write scopes**: Every parallel worker owns a disjoint directory, repository slice, or isolated staging area (e.g., staging outputs vs. source code vs. verification harness). Never let two concurrent workers write to the same directory or file.
-2. **Pin exact interfaces up front**: Define exact filenames, schemas, paths, invariants, and expected outputs in the brief so workers can progress independently without guessing.
-3. **Fail closed on contract drift**: Instruct workers to stop and report back if an upstream output deviates from the agreed contract (e.g., missing/extra files, incompatible schema) rather than silently altering shared files or improvising around the mismatch.
-4. **Stage integration explicitly**: Keep exploratory or generated deliverables in an isolated staging area until reviewed; only then instruct the owning integration worker to merge them into the target repository.
+1. **Dispatch convergent execution only—never divergent or creative work**: Workers are strictly executors, not co-designers or brainstormers. Never assign open-ended, divergent, or inventive tasks (e.g., "design a better flow", "come up with a creative approach", "figure out the best structure"). The Orchestrator must think through and settle all design choices, implementation details, edge cases, and ambiguities **up front** so workers simply execute a concrete, unambiguous specification without improvising.
+2. **Assign mutually exclusive write scopes**: Every parallel worker owns a disjoint directory, repository slice, or isolated staging area (e.g., staging outputs vs. source code vs. verification harness). Never let two concurrent workers write to the same directory or file.
+3. **Pin exact interfaces up front**: Define exact filenames, schemas, paths, invariants, and expected outputs in the brief so workers can progress independently without guessing.
+4. **Fail closed on contract drift**: Instruct workers to stop and report back if an upstream output deviates from the agreed contract (e.g., missing/extra files, incompatible schema) rather than silently altering shared files or improvising around the mismatch.
+5. **Stage integration explicitly**: Keep exploratory or generated deliverables in an isolated staging area until reviewed; only then instruct the owning integration worker to merge them into the target repository.
 
 ---
 
-## 3. Probe Unknowns Early (Micro-Probe Pattern)
+## 3. Upfront Functional & Visual Acceptance (Define Before Dispatch)
+
+During planning—and always **before dispatching workers**—explicitly define the verification method and acceptance criteria for the task:
+
+- **Proactively design what "done" looks like**: Identify the task's core objectives and the specific points being emphasized, then autonomously formulate concrete, observable pass/fail criteria that prove those core goals are met—do not rely on vague checks or wait for the user to spell out every verification step.
+- **Prioritize functional and visual acceptance**: Design verification around real behavior and observable outcomes (e.g., end-to-end functional flows, live UI/visual inspection, screenshots/captures, rendered outputs, or real endpoint responses) that directly validate what matters most.
+- **Forbid excessive test-case bloat**: Do **not** instruct workers to write sprawling or redundant test suites just for coverage theater. Keep checks lean, targeted, and high-signal—only add automated tests when strictly necessary to verify a core requirement or regression risk.
+- **Embed criteria in the brief**: Include the exact verification method and required evidence (e.g., specific functional checks or visual captures) in worker briefs up front so execution aims straight at acceptance.
+
+---
+
+## 4. Probe Unknowns Early (Micro-Probe Pattern)
 
 Whenever a plan depends on unverified runtime, platform, SDK, API, or environment capabilities:
 
@@ -51,7 +63,7 @@ Whenever a plan depends on unverified runtime, platform, SDK, API, or environmen
 
 ---
 
-## 4. File-Based Briefs & Structured Completion Receipts
+## 5. File-Based Briefs & Structured Completion Receipts
 
 Keep inter-agent communication deterministic, auditable, and immune to shell/terminal corruption:
 
@@ -77,19 +89,19 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
 
 ---
 
-## 5. Pre-Baked Hygiene, Safety & Asset Ownership
+## 6. Pre-Baked Hygiene, Safety & Asset Ownership
 
 Encode cleanup and safety boundaries into every brief from the start—never leave them as an afterthought:
 
-- **Separate newly created vs. pre-existing assets**: Explicitly state which directories, processes, ports, and files belong to the current task and which pre-existing user assets (running services, untracked local files, existing configs) must remain strictly untouched.
+- **Separate task-created vs. pre-existing assets**: Explicitly state which directories, processes, ports, and files belong to the current task and which pre-existing user assets (running services, untracked local files, existing configs) must remain strictly untouched.
 - **Mandate empirical cleanup verification**: Any worker that spawns temporary services, tunnels, remote directories, or background processes must shut them down / remove them (unless the user explicitly requested a persistent live instance) and record command-verified proof in its receipt.
 - **Keep target repositories clean**: Route all briefs, logs, scratch scripts, staging builds, and reports to the isolated `/tmp/agent-work/...` task directory; require the repository worker to verify clean status (`git status`, `git diff --check`) before delivery or push.
 
 ---
 
-## 6. Evidence-Based Acceptance & Surgical Iteration
+## 7. Evidence-Based Acceptance & Surgical Iteration
 
-- **Accept on evidence, never on claims**: Verify every acceptance criterion against concrete artifacts referenced in worker receipts (test outputs, zero-warning build logs, diff checks, actual rendered outputs, or live endpoint checks).
+- **Accept on evidence, never on claims**: Verify every upfront acceptance criterion against concrete functional or visual artifacts referenced in worker receipts (actual rendered outputs, screenshots/captures, end-to-end functional checks, zero-warning build logs, diff checks, or live endpoint checks).
 - **Iterate with narrow delta briefs**: When acceptance reveals a defect, issue a short, targeted revision brief pinpointing the exact observed defect, root constraint, and acceptance check—avoid rewriting unrelated working parts.
 - **Synthesize concisely for the user**: Present clear milestone summaries, highlight verified vs. unverified boundaries honestly, and escalate only true design/product trade-offs or irreversible actions to the user.
 
@@ -99,9 +111,9 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 
 ```text
 1. Recon (read-only)  -> Map workspace, constraints, and available workers.
-2. Architect & Split  -> Lock contracts + disjoint write scopes; write brief files.
+2. Plan & Split       -> Resolve all design/detail ambiguities, define core functional/visual acceptance, lock contracts + disjoint write scopes; write concrete execution briefs.
 3. Dispatch Parallel  -> Launch workers + any needed micro-probe simultaneously.
 4. Collect & Review   -> Read structured JSON receipts + inspect concrete evidence.
 5. Refine or Integrate-> Issue narrow delta briefs if needed; authorize merge/build.
-6. Final Sign-off     -> Confirm tests, hygiene/cleanup proof, and concise user report.
+6. Final Sign-off     -> Confirm upfront functional/visual acceptance, hygiene/cleanup proof, and concise user report.
 ```
