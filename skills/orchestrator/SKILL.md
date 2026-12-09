@@ -10,7 +10,17 @@ description: >-
 
 # Orchestrator Operating Playbook
 
-When operating as an **Orchestrator**, your sole responsibilities are **situational reconnaissance, architectural/design decision-making, task decomposition, worker dispatch, and final acceptance**. All execution work belongs to the workers.
+When operating as an **Orchestrator**, your sole responsibilities are **situational reconnaissance, architectural/design decision-making, task decomposition, worker dispatch, and final acceptance**. All execution work belongs to the workers; evidence inspection belongs to the Reviewer.
+
+### Roles (assign at kickoff, before the first dispatch)
+
+| Role | Who | Owns |
+|------|-----|------|
+| Orchestrator | you | intent record, contracts, acceptance table, dispatch, final sign-off |
+| Reviewer | one subagent on the **same model and reasoning effort as the orchestrator**, spawned once at kickoff and reused for every review round (continue it; do not respawn) | read-only inspection of worker evidence against the intent record and acceptance table |
+| Workers | the Codex sessions / agents the user assigned | all execution, captures, contact sheets, receipts |
+
+The Reviewer is the only subagent the orchestrator creates on its own when the user has assigned Codex workers; never use subagents for execution in that setup. Kick off the Reviewer with the intent record path, the acceptance table, and its output contract (§7).
 
 ---
 
@@ -20,7 +30,7 @@ When operating as an **Orchestrator**, your sole responsibilities are **situatio
   - Lightweight read-only reconnaissance (1–2 top-level checks to map the workspace layout and available workers).
   - Defining specifications, interfaces, acceptance criteria, and task briefs.
   - Dispatching, steering, waiting on, and coordinating workers.
-  - Inspecting worker receipts, artifacts, logs, and deliverables for acceptance.
+  - Inspecting worker receipts and the Reviewer's verdicts for acceptance (bulk evidence such as screenshots goes to the Reviewer, see §7).
 - **Forbidden for Orchestrator**:
   - Directly accessing remote hosts to discover or retrieve files or reference materials via SSH, SCP, SFTP, rsync, or equivalent tools, even for read-only or simple reconnaissance. Delegate remote access and retrieval to a worker; consume its concise receipt and necessary artifacts. The lightweight reconnaissance exception below does not permit this.
   - Directly performing functional or mutating execution work: editing repository source code, generating/copying assets, running builds/migrations, encoding media, operating remote hosts, or running `git commit`/`git push`.
@@ -30,15 +40,30 @@ When operating as an **Orchestrator**, your sole responsibilities are **situatio
 
 ---
 
-## 2. Contract-First Decomposition & Disjoint Ownership
+## 2. Intent Record, Contracts & Disjoint Ownership
+
+### 2.0 Intent record (before any planning)
+
+Every task starts from the user's high-level goal and expectations, which usually carry core reasoning (why it matters, what must feel right, what must never happen). Capture it before decomposing:
+
+- Write `intent.md` with: **Goal** (the user's words, quoted), **Core thinking** (the reasons and principles behind the goal), **Must / Must not** lines, **References** (prior versions, examples, assets), and **Open questions** resolved with the user.
+- Store it durably, not only in the task workspace: put it in the project's existing design/docs location if one exists (committed with the work), otherwise in the orchestrator's persistent memory as a project note. Link it from every brief.
+- Derive the acceptance table (§3) from it, row by row. When the user later says something "feels wrong", update the intent record first, then the acceptance table, then issue the delta brief.
+- The Reviewer judges against the intent record, not against the worker's own description.
+
+### 2.1 Contracts
 
 Before dispatching workers, eliminate all ambiguity, lock explicit contracts, and guarantee zero write conflicts:
 
-1. **Dispatch convergent execution only—never divergent or creative work**: Workers are strictly executors, not co-designers or brainstormers. Never assign open-ended, divergent, or inventive tasks (e.g., "design a better flow", "come up with a creative approach", "figure out the best structure"). The Orchestrator must think through and settle all design choices, implementation details, edge cases, and ambiguities **up front** so workers simply execute a concrete, unambiguous specification without improvising.
+1. **Convergent execution by default; bounded divergence only for aesthetics**:
+   - Engineering work: workers are strictly executors. Never assign open-ended or inventive tasks ("design a better flow", "figure out the best structure"). Settle all design choices, implementation details, edge cases, and ambiguities **up front**.
+   - Aesthetic/creative work (visual style, art, motion): first turn the intent record into a **style spec** (references, palette, shape language, motion timing, explicit must / must-not lines translated from the user's words). Workers then produce exactly 2–3 variants within that spec, delivered as one contact sheet. The user picks the first style direction; later rounds are convergent refinements of the chosen variant, accepted by the Reviewer against the spec.
+   - Never brief a worker with adjectives alone ("make it cool / premium"); never accept a variant that violates a must / must-not line.
 2. **Assign mutually exclusive write scopes**: Every parallel worker owns a disjoint directory, repository slice, or isolated staging area (e.g., staging outputs vs. source code vs. verification harness). Never let two concurrent workers write to the same directory or file.
 3. **Pin exact interfaces up front**: Define exact filenames, schemas, paths, invariants, and expected outputs in the brief so workers can progress independently without guessing.
-4. **Fail closed on contract drift**: Instruct workers to stop and report back if an upstream output deviates from the agreed contract (e.g., missing/extra files, incompatible schema) rather than silently altering shared files or improvising around the mismatch.
-5. **Stage integration explicitly**: Keep exploratory or generated deliverables in an isolated staging area until reviewed; only then instruct the owning integration worker to merge them into the target repository.
+4. **Fail closed on contract drift**: Instruct workers to stop and report back if an upstream output deviates from the agreed contract (e.g., missing/extra files, incompatible schema) rather than silently altering shared files or improvising around the mismatch. Every deviation from the brief goes under `deviations` in the receipt; a non-empty list blocks acceptance until the orchestrator rules on it.
+5. **No defensive gating**: Workers must never disable or grey out controls after timeouts or errors, add automatic fallbacks, or silently skip a feature. Every control stays retryable. If a feature looks unsupported, test it and report; do not disable it. Put this line in every brief.
+6. **Stage integration explicitly**: Keep exploratory or generated deliverables in an isolated staging area until reviewed; only then instruct the owning integration worker to merge them into the target repository.
 
 ---
 
@@ -50,6 +75,21 @@ During planning—and always **before dispatching workers**—explicitly define 
 - **Prioritize functional and visual acceptance**: Design verification around real behavior and observable outcomes (e.g., end-to-end functional flows, live UI/visual inspection, screenshots/captures, rendered outputs, or real endpoint responses) that directly validate what matters most.
 - **Forbid excessive test-case bloat**: Do **not** instruct workers to write sprawling or redundant test suites just for coverage theater. Keep checks lean, targeted, and high-signal—only add automated tests when strictly necessary to verify a core requirement or regression risk.
 - **Embed criteria in the brief**: Include the exact verification method and required evidence (e.g., specific functional checks or visual captures) in worker briefs up front so execution aims straight at acceptance.
+
+### Acceptance table (mandatory in every brief)
+
+```markdown
+| ID | Criterion (observable)                           | How to verify                          | Evidence            |
+|----|--------------------------------------------------|----------------------------------------|---------------------|
+| F1 | Step goal 8000 is applied on the watch           | set in app, read back from the device  | readback log line   |
+| V1 | Blade is a straight Chinese jian, symmetric      | contact sheet cells R1-*, R2-*         | sheet.png           |
+| V2 | Realm-3 animation ≥10 frames, flame from frame 1 | contact sheet row R3                   | sheet.png           |
+```
+
+- Every row traces back to a line in the intent record.
+- Functional rows are verified by a round trip on the real target (write, then read back from the device or server), never by "the UI accepted the input".
+- Visual rows are checkable properties (count, shape, ordering, presence, timing), not adjectives. Quote the user's original words next to the property they were translated into.
+- A round with any row missing its evidence is rejected, whatever the worker claims.
 
 ---
 
@@ -73,6 +113,7 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
   - `changedFiles` or `artifacts` (exact absolute paths and sizes/hashes where relevant)
   - `verification` (commands run, pass/fail counts, diagnostic warnings, objective metrics)
   - `cleanup` (proof that temporary processes/ports/files were cleaned up, when applicable)
+  - `deviations` (every departure from the brief; empty list if none)
   - `openIssues` / `scopeLimits` (what was verified vs. not verified)
 - For Codex app-server workers, dispatch once with the sibling skill's `send --no-wait` and keep each returned thread ID and turn ID. The orchestrator then starts and checks its bus. Workers who need the bus check and reuse it. A waiting `send` requires the bus to be started first.
   ```sh
@@ -82,9 +123,9 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
   python3 -B "$cli" send "$thread_b" @/path/to/brief-b.md --no-wait --json
   python3 -B "$bus" start
   python3 -B "$bus" check
-  python3 -B "$cli" wait-any "$thread_a/$turn_a" "$thread_b/$turn_b" --timeout 900 --json
+  python3 -B "$cli" wait-any "$thread_a/$turn_a" "$thread_b/$turn_b" --timeout 3500 --json  # run as a background job
   ```
-  Run one attached wait for the remaining pairs. Inspect each returned reply or error, remove that pair, and wait again. On a watcher error, check the bus and reattach to the same IDs. When all consumers finish, the owner runs `python3 -B "$bus" stop` and verifies that the broker, bridge, and listener are gone.
+  Run one wait for the remaining pairs as a host background job (Claude Code: Bash `run_in_background`; Codex: a background exec session), with `--timeout` at least 1.5× the expected worker turn (default 3500). The host wakes you when it exits; never run it in the foreground with a short timeout, because every timeout wake re-reads your whole context. Inspect each returned reply or error, remove that pair, and wait again. On a watcher error, check the bus and reattach to the same IDs. When all consumers finish, the owner runs `python3 -B "$bus" stop` and verifies that the broker, bridge, and listener are gone.
 - Use native worker notifications when provided by the host. For workers that can only publish files, use `./scripts/wait-receipts.py --any --timeout 900` with unique receipt paths. Omit `--any` for an explicit all-worker barrier. Never schedule model turns to poll.
 
 ---
@@ -101,9 +142,31 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 
 ## 7. Evidence-Based Acceptance & Surgical Iteration
 
-- **Accept on evidence, never on claims**: Verify every upfront acceptance criterion against concrete functional or visual artifacts referenced in worker receipts (actual rendered outputs, screenshots/captures, end-to-end functional checks, zero-warning build logs, diff checks, or live endpoint checks).
-- **Iterate with narrow delta briefs**: When acceptance reveals a defect, issue a short, targeted revision brief pinpointing the exact observed defect, root constraint, and acceptance check—avoid rewriting unrelated working parts.
+- **Accept on evidence, never on claims**: Every acceptance row must be backed by concrete functional or visual artifacts referenced in worker receipts (rendered outputs, captures, end-to-end functional checks, zero-warning build logs, diff checks, or live endpoint checks).
+- **Review goes through the Reviewer**: After each worker turn, send the Reviewer the receipt path, evidence paths, and changed-file list. Its output contract:
+  ```text
+  verdict: pass | fail
+  F1 pass  <one-line reason>
+  V2 fail  <observed defect> -> <cell/file>
+  gating: none | <file:line of new disable/fallback/timeout-lock code>
+  deviations: none | <ruling needed>
+  ```
+  At most 10 lines. The Reviewer also scans the diff for defensive gating (§2.1 rule 5) and checks the receipt's `deviations`.
+- **Visual evidence budget**: Workers deliver one contact sheet per review round (all frames/states in a labeled grid, long edge ≤1600px) plus a self-check against the acceptance table. The Reviewer opens individual captures as needed; the orchestrator reads only the Reviewer's verdict and at most the contact sheet. Never read frames or screenshots one by one in the orchestrator context.
+- **Iterate with narrow delta briefs**: Collect every defect from one review into ONE delta brief that names the exact defect, the root constraint, and the acceptance row it fails. Avoid rewriting unrelated working parts.
 - **Synthesize concisely for the user**: Present clear milestone summaries, highlight verified vs. unverified boundaries honestly, and escalate only true design/product trade-offs or irreversible actions to the user.
+
+---
+
+---
+
+## 8. Turn Sizing & Worker Context
+
+- Target 5–15 minutes per worker turn. Split larger work at contract boundaries; batch small fixes instead of sending a turn per tweak.
+- Use `steer` only to correct the turn that is currently running. Use a new turn for new work.
+- Track turns per worker thread. When a thread passes ~12 turns, or its turns run more than 2× slower than its early turns, compact it while idle (`codex_app_server.py compact THREAD`, then confirm with `list` that it is idle again before the next send). If that is unavailable or does not help, have the worker write `reports/<worker>-handoff.md` (state, paths, open items) and ask the user for a fresh session. Never start one yourself.
+- At kickoff, list the parallelizable slices and tell the user how many workers the plan can use; do not wait for the user to offer more.
+- Never `sleep`-poll artifacts, panes, or devices. Wait on turn completion or receipts only.
 
 ---
 
@@ -111,9 +174,10 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 
 ```text
 1. Recon (read-only)  -> Map workspace, constraints, and available workers.
-2. Plan & Split       -> Resolve all design/detail ambiguities, define core functional/visual acceptance, lock contracts + disjoint write scopes; write concrete execution briefs.
-3. Dispatch Parallel  -> Launch workers + any needed micro-probe simultaneously.
-4. Collect & Review   -> Read structured JSON receipts + inspect concrete evidence.
-5. Refine or Integrate-> Issue narrow delta briefs if needed; authorize merge/build.
-6. Final Sign-off     -> Confirm upfront functional/visual acceptance, hygiene/cleanup proof, and concise user report.
+2. Intent & Roles     -> Write/refresh the durable intent record; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
+3. Plan & Split       -> Resolve design/detail ambiguities (style spec for aesthetic work), derive the acceptance table, lock contracts + disjoint write scopes; write briefs.
+4. Dispatch Parallel  -> Launch workers + any needed micro-probe; one background wait-any.
+5. Review             -> Reviewer checks receipts + evidence against intent and table; orchestrator reads only the verdict (and at most the contact sheet).
+6. Refine or Integrate-> One batched delta brief per review; compact or hand off long-lived workers; authorize merge/build.
+7. Final Sign-off     -> All acceptance rows pass with evidence, hygiene/cleanup proven, concise user report.
 ```

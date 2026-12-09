@@ -19,8 +19,9 @@ Whenever `codex-app-server` is enabled, the **first step before any dispatch** i
 
 1. After the user selects the target worker(s) in the discovery step above, dispatch each assignment once with `send --no-wait` (passing `--socket` for any worker not on the default socket). Keep each returned thread and turn ID. Ask workers for receipts of at most eight lines with the outcome, artifact paths, checks, and limits.
 2. The orchestrator starts and checks the shared bus after dispatch. Workers who need to wait check and reuse that bus. The owner handles startup and shutdown.
-3. Run one blocking `wait-any` for the remaining pairs on each socket (a single `wait-any` invocation binds to one `--socket` / `CODEX_APP_SERVER_SOCKET`). Process the returned pair, remove it, and repeat with the remaining set. Avoid model-driven polling, status loops, and full thread-history reads.
-4. After consumers exit, the owner stops the bus and verifies the processes and listener are gone. Only the owner installs a cleanup trap. If stop refuses because a waiter is active, let the waiter finish or exit it through its owner before retrying.
+3. Run one `wait-any` for the remaining pairs on each socket (a single `wait-any` invocation binds to one `--socket` / `CODEX_APP_SERVER_SOCKET`) as a host background job (Claude Code: Bash `run_in_background`; Codex: a background exec session), with `--timeout` at least 1.5× the expected worker turn (default 3500). The host wakes you when it exits. Never run it in the foreground with a short timeout: each timeout wake costs a full orchestrator turn. Process the returned pair, remove it, and repeat with the remaining set. Avoid model-driven polling, `sleep` loops, status loops, and full thread-history reads.
+4. Start the bus once per task and keep it until the last consumer exits; do not stop and restart it between rounds. After consumers exit, the owner stops the bus and verifies the processes and listener are gone. Only the owner installs a cleanup trap. If stop refuses because a waiter is active, let the waiter finish or exit it through its owner before retrying.
+5. Thread arguments must be bare thread UUIDs (`THREAD/TURN` pairs are two UUIDs). Briefs passed as `@path` must be absolute, readable, and non-empty. The client rejects violations with `invalid_brief_path`, `brief_unreadable`, `empty_brief`, or an argument error before writing any journal or contacting the worker (`"dispatched": false`); fix the argument and send again.
 
 ```bash
 CLI=~/.agents/skills/codex-app-server/scripts/codex_app_server.py
@@ -29,7 +30,7 @@ BUS=~/.agents/skills/codex-app-server/scripts/mqtt_bus.py
 python3 -B "$CLI" send THREAD @/absolute/path/brief.txt --no-wait --json
 python3 -B "$BUS" start
 python3 -B "$BUS" check
-python3 -B "$CLI" wait-any THREAD_A/TURN_A THREAD_B/TURN_B --timeout 600 --json
+python3 -B "$CLI" wait-any THREAD_A/TURN_A THREAD_B/TURN_B --timeout 3500 --json  # background job
 python3 -B "$BUS" stop
 ```
 
@@ -52,7 +53,10 @@ python3 -B "$CLI" read THREAD --turns 3
 python3 -B "$CLI" wait THREAD --turn-id TURN --timeout 600 --json
 python3 -B "$CLI" steer THREAD @/absolute/path/adjustment.txt --turn-id TURN
 python3 -B "$CLI" interrupt THREAD --turn-id TURN
+python3 -B "$CLI" compact THREAD   # idle threads only; starts thread/compact/start
 python3 -B "$CLI" start --cwd /path/to/workspace  # ONLY when the user explicitly asks to create a new worker; never call autonomously
 ```
+
+Use `compact` when a long-lived worker thread has grown slow (see the orchestrator skill's turn-sizing rule). Run it only while the thread is idle, then confirm with `list` that the thread is idle again before the next `send`. Compaction runs asynchronously; the command returns once it has started.
 
 Use a file for a technical brief or steering message to avoid shell expansion. After macOS sleep or a long delay, compare artifact timestamps or inspect the pane before treating a turn as stalled. Reattach to its exact IDs after a timeout.

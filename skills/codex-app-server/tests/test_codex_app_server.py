@@ -137,6 +137,51 @@ class DispatchTests(unittest.TestCase):
         client.request.assert_called_once()
 
 
+class DispatchGuardTests(unittest.TestCase):
+    T = "01a25a48-78a5-7932-89ac-4b516d2270ad"
+
+    def args(self, prompt):
+        return argparse.Namespace(thread_id=self.T, no_wait=True, prompt=prompt,
+                                  cwd=None, timeout=1, json=True)
+
+    def assert_rejected_before_dispatch(self, prompt, code):
+        client = Mock()
+        with journal_scratch() as temp, patch.dict(os.environ, CODEX_DISPATCH_JOURNAL_DIR=temp):
+            with self.assertRaisesRegex(app.CommandError, code) as caught:
+                app.cmd_send(client, self.args(prompt))
+            self.assertEqual(list(Path(temp).iterdir()), [])
+        self.assertFalse(caught.exception.details["dispatched"])
+        client.request.assert_not_called()
+
+    def test_bad_briefs_rejected_before_journal(self):
+        with journal_scratch() as temp:
+            empty = Path(temp) / "empty.md"
+            empty.write_text(" \n")
+            self.assert_rejected_before_dispatch("@" + str(empty), "empty_brief")
+            self.assert_rejected_before_dispatch("@" + temp + "/briefs/.md", "invalid_brief_path")
+            self.assert_rejected_before_dispatch("@relative/brief.md", "invalid_brief_path")
+            self.assert_rejected_before_dispatch("@" + temp + "/missing.md", "brief_unreadable")
+            self.assert_rejected_before_dispatch("   ", "empty_prompt")
+
+    def test_thread_and_pair_ids_must_be_bare_uuids(self):
+        self.assertEqual(app.thread_id_arg(self.T), self.T)
+        for bad in (self.T + " A1-worker", "thread", ""):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                app.thread_id_arg(bad)
+        self.assertEqual(app.parse_pair(f"{self.T}/{self.T}"), (self.T, self.T))
+        with self.assertRaises(argparse.ArgumentTypeError):
+            app.parse_pair(f"{self.T}/turn")
+
+    def test_compact_resumes_then_starts_compaction(self):
+        client = Mock()
+        client.request.return_value = {}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            app.cmd_compact(client, argparse.Namespace(thread_id=self.T))
+        methods = [c.args[0] for c in client.request.call_args_list]
+        self.assertEqual(methods, ["thread/resume", "thread/compact/start"])
+        self.assertTrue(json.loads(out.getvalue())["compactStarted"])
+
+
 class DeadlineTests(unittest.TestCase):
     def test_fragment_trickle_cannot_restart_deadline(self):
         client = app.AppServerClient(timeout=0.12)

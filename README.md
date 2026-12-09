@@ -34,7 +34,7 @@ python3 -B "$client" send "$thread_a" @brief-a.md --no-wait --json
 python3 -B "$client" send "$thread_b" @brief-b.md --no-wait --json
 python3 -B "$bus" start
 python3 -B "$bus" check
-python3 -B "$client" wait-any "$thread_a/$turn_a" "$thread_b/$turn_b" --timeout 900 --json
+python3 -B "$client" wait-any "$thread_a/$turn_a" "$thread_b/$turn_b" --timeout 3500 --json  # run as a background job
 ```
 
-Remove the returned pair and repeat with the remaining pairs. The orchestrator owns the bus and runs `python3 -B "$bus" stop` after all consumers finish. A waiting `send` requires the bus to be started first.
+Remove the returned pair and repeat with the remaining pairs. When a long-lived worker thread slows down, run `python3 -B "$client" compact "$thread"` while it is idle. The orchestrator owns the bus and runs `python3 -B "$bus" stop` after all consumers finish. A waiting `send` requires the bus to be started first.

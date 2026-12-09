@@ -5,6 +5,7 @@ import base64
 import json
 import math
 import os
+import re
 import socket
 import struct
 import sys
@@ -205,10 +206,32 @@ class AppServerClient:
             raise
 
 
+THREAD_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def thread_id_arg(value):
+    if not THREAD_ID_RE.match(value):
+        raise argparse.ArgumentTypeError(f"expected a bare thread UUID, got {value!r}")
+    return value
+
+
 def load_text(arg: str) -> str:
     if arg.startswith("@"):
-        with open(arg[1:], "r", encoding="utf-8") as f:
-            return f.read()
+        path = arg[1:]
+        name = os.path.basename(path)
+        if not os.path.isabs(path) or not name or name.startswith("."):
+            raise CommandError("invalid_brief_path", path=path, dispatched=False)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                text = f.read()
+        except OSError as exc:
+            raise CommandError("brief_unreadable", path=path, cause=type(exc).__name__,
+                               dispatched=False) from None
+        if not text.strip():
+            raise CommandError("empty_brief", path=path, dispatched=False)
+        return text
+    if not arg.strip():
+        raise CommandError("empty_prompt", dispatched=False)
     return arg
 
 
@@ -393,6 +416,7 @@ def _print_result(result, args):
 
 
 def cmd_send(client, args):
+    text = load_text(args.prompt)
     if not args.no_wait:
         try:
             mqtt_bus.check()
@@ -400,7 +424,7 @@ def cmd_send(client, args):
             raise CommandError("bus_unhealthy", threadId=args.thread_id,
                                cause=type(exc).__name__, dispatched=False) from None
 
-    params = {"threadId": args.thread_id, "input": [{"type": "text", "text": load_text(args.prompt)}]}
+    params = {"threadId": args.thread_id, "input": [{"type": "text", "text": text}]}
     if args.cwd:
         params["cwd"] = os.path.abspath(args.cwd)
 
@@ -458,8 +482,8 @@ def positive_timeout(value):
 
 def parse_pair(value):
     thread, sep, turn = value.partition("/")
-    if not sep or not thread or not turn or "/" in turn:
-        raise argparse.ArgumentTypeError("expected THREAD/TURN")
+    if not sep or not THREAD_ID_RE.match(thread) or not THREAD_ID_RE.match(turn):
+        raise argparse.ArgumentTypeError(f"expected THREAD/TURN UUIDs, got {value!r}")
     return thread, turn
 
 
@@ -511,6 +535,13 @@ def cmd_interrupt(client: AppServerClient, args):
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
+def cmd_compact(client: AppServerClient, args):
+    if not _subscribe_thread(client, args.thread_id):
+        raise CommandError("thread_not_found", threadId=args.thread_id)
+    client.request("thread/compact/start", {"threadId": args.thread_id})
+    print(json.dumps({"threadId": args.thread_id, "compactStarted": True}, separators=(",", ":")))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Control local Codex sessions via app-server Unix socket")
     parser.add_argument("--socket", default=DEFAULT_SOCKET, help="Path to Codex app-server Unix socket")
@@ -520,7 +551,7 @@ def main():
     p_list.add_argument("--limit", type=int, default=15)
 
     p_read = sub.add_parser("read", help="Read thread metadata, recent turns, and latest reply")
-    p_read.add_argument("thread_id")
+    p_read.add_argument("thread_id", type=thread_id_arg)
     p_read.add_argument("--turns", type=int, default=3)
 
     p_start = sub.add_parser("start", help="Start a brand-new Codex thread")
@@ -528,7 +559,7 @@ def main():
     p_start.add_argument("--model", help="Optional model override")
 
     p_send = sub.add_parser("send", help="Subscribe to a thread, start a turn, and collect the reply")
-    p_send.add_argument("thread_id")
+    p_send.add_argument("thread_id", type=thread_id_arg)
     p_send.add_argument("prompt", help="Prompt text or @/path/to/file")
     p_send.add_argument("--cwd", help="Optional cwd override for this turn")
     p_send.add_argument("--timeout", type=positive_timeout, default=600.0)
@@ -537,7 +568,7 @@ def main():
     p_send.add_argument("--json", action="store_true", help="Output structured JSON")
 
     p_wait = sub.add_parser("wait", help="Wait for an active turn on a thread to complete")
-    p_wait.add_argument("thread_id")
+    p_wait.add_argument("thread_id", type=thread_id_arg)
     p_wait.add_argument("--turn-id", help="Optional expected turnId")
     p_wait.add_argument("--timeout", type=positive_timeout, default=600.0)
     p_wait.add_argument("--stream", action="store_true")
@@ -550,13 +581,16 @@ def main():
     p_any.add_argument("--full", action="store_true", help="Return the entire final reply")
 
     p_steer = sub.add_parser("steer", help="Send mid-turn guidance to an active turn")
-    p_steer.add_argument("thread_id")
+    p_steer.add_argument("thread_id", type=thread_id_arg)
     p_steer.add_argument("prompt", help="Steering text or @/path/to/file")
     p_steer.add_argument("--turn-id", help="Optional expectedTurnId (auto-resolved if omitted)")
 
     p_int = sub.add_parser("interrupt", help="Interrupt an active turn")
-    p_int.add_argument("thread_id")
+    p_int.add_argument("thread_id", type=thread_id_arg)
     p_int.add_argument("--turn-id", help="Optional turnId (auto-resolved if omitted)")
+
+    p_compact = sub.add_parser("compact", help="Compact an idle thread's context (thread/compact/start)")
+    p_compact.add_argument("thread_id", type=thread_id_arg)
 
     args = parser.parse_args()
     client = AppServerClient(sock_path=args.socket)
@@ -571,6 +605,7 @@ def main():
             "wait-any": cmd_wait_any,
             "steer": cmd_steer,
             "interrupt": cmd_interrupt,
+            "compact": cmd_compact,
         }
         handlers[args.cmd](client, args)
     except CommandError as exc:
