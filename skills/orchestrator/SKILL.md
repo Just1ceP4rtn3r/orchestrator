@@ -158,8 +158,6 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 
 ---
 
----
-
 ## 8. Turn Sizing & Worker Context
 
 - Target 5–15 minutes per worker turn. Split larger work at contract boundaries; batch small fixes instead of sending a turn per tweak.
@@ -167,6 +165,21 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 - Track turns per worker thread. When a thread passes ~12 turns, or its turns run more than 2× slower than its early turns, compact it while idle (`codex_app_server.py compact THREAD`, then confirm with `list` that it is idle again before the next send). If that is unavailable or does not help, have the worker write `reports/<worker>-handoff.md` (state, paths, open items) and ask the user for a fresh session. Never start one yourself.
 - At kickoff, list the parallelizable slices and tell the user how many workers the plan can use; do not wait for the user to offer more.
 - Never `sleep`-poll artifacts, panes, or devices. Wait on turn completion or receipts only.
+
+---
+
+## 9. Directing Workers: Field Lessons
+
+Observed strengths of Codex workers: implementation, debugging, reproducible tests, honest receipts (they say what failed and what was not verified), and independent review (a second session finds many more defects than self-review). Observed weaknesses: autonomous aesthetic judgment, passing numbers while the experience regresses, blind spots in their own output, and conclusions built on unstated assumptions. Brief and review accordingly:
+
+1. **Specific briefs, no discretion.** Every brief names exact files, values, states, and behaviors. If the brief contains "appropriate", "reasonable", "nice", or "as you see fit", the orchestrator has not finished its job. A worker's creativity is not a resource to spend; an unspecified detail is a defect in the brief, not room for the worker.
+2. **Rework starts with the brief.** When a worker misses, first ask whether the brief was specific enough. If not, fix the brief (add the missing standard) before blaming the worker, and say so in the delta brief.
+3. **Concrete standard plus counter-examples for anything visual or felt.** Give measurable properties (count, shape, symmetry, timing, palette values), at least one reference, and explicit "this is wrong" examples (e.g. "not a wire with white blotches", "no zig-zag folds", "no decal-like texture overlay"). The worker must not substitute its own taste where the brief is silent; it stops and asks.
+4. **Targets are paired with a guard.** A numeric target alone gets met at the cost of the experience (a charge-up buffed on paper but now too slow, so correct play is punished). Every metric row in the acceptance table carries a guard row stating what must not get worse ("correct input is never penalized", "existing controls stay retryable"), and the Reviewer checks both.
+5. **Worker self-checks never close a round.** A receipt of all-pass is a claim. Visual and feel acceptance is judged by the Reviewer (a different session from the author) on consecutive frames or a real run, not on stills or the worker's description. Prefer author/challenger pairs: one session builds, another is told to find defects and must return reproduction steps and file:line.
+6. **Analyses must declare assumptions, and the orchestrator checks them.** For simulations, estimates, or "this will always fail" findings, require a list of assumed parameters (player speed, view range, timings) and a confidence note. Before turning such a finding into a design change, compare the assumptions against the real values; discard or re-run the conclusion if they differ.
+7. **Compact receipts.** The top of every receipt and reply is at most 8 lines: status, per-row pass/fail with evidence path, deviations, open issues. Detail goes into linked files. Reject or ask for a rewrite of dense, hard-to-scan reports instead of reading them in full.
+8. **One question, once.** If a worker hits a real ambiguity, it reports the blocking question in its receipt (`status: needs_confirmation`) rather than choosing silently; the orchestrator answers it in the delta brief and, if it reveals a gap, updates the intent record.
 
 ---
 
