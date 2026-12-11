@@ -115,13 +115,14 @@ Whenever a plan depends on unverified runtime, platform, SDK, API, or environmen
 
 Keep inter-agent communication deterministic, auditable, and immune to shell/terminal corruption:
 
-- **Briefs as files**: Write every non-trivial assignment to a structured Markdown brief under a dedicated task workspace (e.g., `/tmp/agent-work/<project>/<YYYYMMDD>-<task>/briefs/<worker>-<stage>.md`). Dispatch by referencing the brief path rather than passing long inline strings.
+- **Briefs as files**: Write every non-trivial assignment to a structured Markdown brief under a dedicated task workspace (e.g., `/tmp/agent-work/<project>/<YYYYMMDD>-<task>/briefs/<worker>-<stage>.md`). Dispatch by referencing the brief path rather than passing long inline strings. Every brief must pass the gate in §5.1 before it is sent.
 - **Receipts as structured JSON**: When a durable handoff is needed, ask the worker to write a machine-readable completion receipt (`reports/<worker>-<stage>-done.json`) upon finishing, containing:
   - `status` (`ok` / `blocked` / `needs_confirmation`)
   - `changedFiles` or `artifacts` (exact absolute paths and sizes/hashes where relevant)
   - `verification` (commands run, pass/fail counts, diagnostic warnings, objective metrics)
   - `cleanup` (proof that temporary processes/ports/files were cleaned up, when applicable)
   - `deviations` (every departure from the brief; empty list if none)
+  - `lessonsUpdated` (path of the lesson or script corrected, or `none` with a reason; see §5.1)
   - `openIssues` / `scopeLimits` (what was verified vs. not verified)
 - For Codex app-server workers, dispatch once with the sibling skill's `send --no-wait` and keep each returned thread ID and turn ID. The orchestrator then starts and checks its bus. Workers who need the bus check and reuse it. A waiting `send` requires the bus to be started first.
   ```sh
@@ -137,6 +138,39 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
 - Use native worker notifications when provided by the host. For workers that can only publish files, use `./scripts/wait-receipts.py --any --timeout 900` with unique receipt paths. Omit `--any` for an explicit all-worker barrier. Never schedule model turns to poll.
 
 ---
+
+### 5.1 Brief gate: specific and fully referenced (mandatory before every dispatch)
+
+A worker sees only the brief and what it links to. Assume a fresh session with no history. A brief that fails any line below is not sent.
+
+**Be specific**
+- State the starting point: repo or worktree path, commit, what is already done, what is half-done and where.
+- Number the steps. Give exact paths, commands with arguments, values, names, output locations, time limit, and the condition for stopping.
+- State the known cause and its evidence when there is one. Label a guess as a guess.
+- Say what must stay untouched, and which earlier instructions are now void. When a plan changes, rewrite the brief so it reads correctly from top to bottom.
+
+**Reference precisely**
+- Before writing, search for prior art: project lessons/runbooks, earlier briefs and receipts, scripts, and the last run that worked. **Read it yourself** and check that it still matches the current code.
+- If the work has been done before, the first line of the brief names the exact document and section to follow, plus the last successful run (path, commit, script version) as the baseline to reproduce.
+- Each reference has an absolute path on the machine where the worker runs, the section, function, or line range, and one clause on what to take from it. Confirm the path exists there.
+- Quote the decisive lines in the brief itself. Links carry the detail; a requirement the worker must not miss never lives only behind a link.
+- If several versions of a script or document exist, name the one to use and say why the others are wrong.
+
+```text
+Bad:  Known methods are in docs/lessons/. Get Windows recording working.
+Good: Follow /repo/docs/lessons/01-windows-recording.md, "Before recording".
+      Baseline that worked: /work/captures/c11a9, made with /work/scripts/c11/win/observe.gd.
+      Do not use /work/scripts/win/observe.gd: it writes no "frame" row on the menu, so the
+      launcher reports launch-timeout after 180 s while the game is running normally.
+```
+
+**Diagnose from raw evidence**
+- A cause stated in a receipt is a hypothesis. Require the raw log path and the deciding lines quoted. Open those lines before accepting the cause or changing the approach.
+- When something that used to work fails, compare it with the last successful run first. Replace a proven method only after the evidence shows the method itself is at fault.
+
+**Write lessons back**
+- Whoever gets a method working updates the original lesson and its script in the same turn, if the project allows it, and marks anything unverified. The receipt has a `lessonsUpdated` line with the path, or `none` with a reason.
+- Put preconditions and failure checks at the top of the lesson. A caveat at the bottom of a page does not get read.
 
 ## 6. Pre-Baked Hygiene, Safety & Asset Ownership
 
@@ -194,9 +228,9 @@ Observed strengths of Codex workers: implementation, debugging, reproducible tes
 ## Standard Orchestration Loop
 
 ```text
-1. Recon (read-only)  -> Map workspace, constraints, and available workers.
+1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art (lessons, scripts, last successful run).
 2. Intent & Roles     -> Write/refresh the durable intent record; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
-3. Plan & Split       -> Resolve design/detail ambiguities (style spec for aesthetic work), derive the acceptance table, lock contracts + disjoint write scopes; write briefs.
+3. Plan & Split       -> Resolve design/detail ambiguities (style spec for aesthetic work), derive the acceptance table, lock contracts + disjoint write scopes; write briefs and pass each through the §5.1 gate.
 4. Dispatch Parallel  -> Launch workers + any needed micro-probe; one background wait-any.
 5. Review             -> Reviewer checks receipts + evidence against intent and table; orchestrator reads only the verdict (and at most the contact sheet).
 6. Refine or Integrate-> One batched delta brief per review; compact or hand off long-lived workers; authorize merge/build.
