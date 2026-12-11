@@ -22,6 +22,10 @@ Give each worker a unique JSON output path. This command waits for both valid re
 ~/.agents/skills/orchestrator/scripts/wait-receipts.py --timeout 900 reports/build.json reports/test.json
 ```
 
+## Control a worker over SSH
+
+Run [ssh_socket.py](skills/codex-app-server/scripts/ssh_socket.py) locally and pass its printed socket to the existing CLI. See [SSH setup and cleanup](skills/codex-app-server/SKILL.md#remote-workers-over-ssh).
+
 ## Control a worker
 
 With Codex app-server running, list loaded threads and dispatch a brief per worker. Keep the exact turn IDs returned by the dispatches.

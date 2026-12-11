@@ -5,6 +5,34 @@ description: Dispatch work to Codex sessions over the local app-server socket an
 
 # Codex app-server and MQTT
 
+## Remote workers over SSH
+
+Keep one tunnel per remote socket running in a separate terminal or background job.
+Use the remote worker's actual absolute socket path. The SSH account needs access
+to that socket and OpenSSH must allow Unix socket forwarding. Set up trusted host
+keys and noninteractive authentication first.
+
+```sh
+scripts=~/.claude/skills/codex-app-server/scripts  # or ~/.agents/skills/codex-app-server/scripts
+python3 -B "$scripts/ssh_socket.py" -p 2222 user@host /home/user/.codex2/app-server-control/app-server-control.sock
+```
+
+The printed path is a private local listener. Verify remote access with `list`
+before selecting workers. In another shell, substitute the printed path below.
+
+```sh
+scripts=~/.claude/skills/codex-app-server/scripts
+sock=/path/printed/by/helper
+python3 -B "$scripts/codex_app_server.py" --socket "$sock" list
+```
+
+Keep the same `--socket "$sock"` before every command including `send`, `steer`
+and `wait-any`. Group worker IDs by host and socket. Brief files and MQTT run
+locally, while worker cwd and task files are remote. No remote skill is required.
+Keep the tunnel until all waits finish. Stop the helper with Ctrl-C or SIGTERM
+and verify the listener is gone. After a disconnect, reconnect and check the
+thread before retrying a dispatch.
+
 ## Mandatory first step: discover and select workers
 
 Whenever `codex-app-server` is enabled, the **first step before any dispatch** is to discover existing available workers and let the user choose which ones to use:

@@ -24,6 +24,14 @@ The Reviewer is the only subagent the orchestrator creates on its own when the u
 
 ---
 
+## Remote Codex sessions
+
+For SSH workers use the sibling codex-app-server skill's `scripts/ssh_socket.py`
+once per remote socket. Keep it running through the last wait. Discover workers
+with `--socket PATH list` using its printed local path. Track host and socket
+alongside each worker and use that same socket for dispatch and waits. Stop
+the helper and verify cleanup at task end.
+
 ## 1. Strict Role Boundary (Never Do Grunt Work)
 
 - **Allowed for Orchestrator**:
