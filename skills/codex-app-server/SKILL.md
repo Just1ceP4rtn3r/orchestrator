@@ -13,7 +13,8 @@ to that socket and OpenSSH must allow Unix socket forwarding. Set up trusted hos
 keys and noninteractive authentication first.
 
 ```sh
-scripts=~/.claude/skills/codex-app-server/scripts  # or ~/.agents/skills/codex-app-server/scripts
+skills=~/.agents/skills; [ -d "$skills/codex-app-server" ] || skills=~/.claude/skills
+scripts="$skills/codex-app-server/scripts"
 python3 -B "$scripts/ssh_socket.py" -p 2222 user@host /home/user/.codex2/app-server-control/app-server-control.sock
 ```
 
@@ -21,7 +22,8 @@ The printed path is a private local listener. Verify remote access with `list`
 before selecting workers. In another shell, substitute the printed path below.
 
 ```sh
-scripts=~/.claude/skills/codex-app-server/scripts
+skills=~/.agents/skills; [ -d "$skills/codex-app-server" ] || skills=~/.claude/skills
+scripts="$skills/codex-app-server/scripts"
 sock=/path/printed/by/helper
 python3 -B "$scripts/codex_app_server.py" --socket "$sock" list
 ```
@@ -52,8 +54,9 @@ Whenever `codex-app-server` is enabled, the **first step before any dispatch** i
 5. Thread arguments must be bare thread UUIDs (`THREAD/TURN` pairs are two UUIDs). Briefs passed as `@path` must be absolute, readable, and non-empty. The client rejects violations with `invalid_brief_path`, `brief_unreadable`, `empty_brief`, or an argument error before writing any journal or contacting the worker (`"dispatched": false`); fix the argument and send again.
 
 ```bash
-CLI=~/.agents/skills/codex-app-server/scripts/codex_app_server.py
-BUS=~/.agents/skills/codex-app-server/scripts/mqtt_bus.py
+skills=~/.agents/skills; [ -d "$skills/codex-app-server" ] || skills=~/.claude/skills
+CLI="$skills/codex-app-server/scripts/codex_app_server.py"
+BUS="$skills/codex-app-server/scripts/mqtt_bus.py"
 
 python3 -B "$CLI" send THREAD @/absolute/path/brief.txt --no-wait --json
 python3 -B "$BUS" start
