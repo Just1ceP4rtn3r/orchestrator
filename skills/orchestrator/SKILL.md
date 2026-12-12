@@ -90,15 +90,36 @@ Keep three kinds of document, each answering one question. Use the project's exi
 | Document | Question | Update rule |
 |---|---|---|
 | `HANDOFF.md` | Where are we now? | Overwrite every batch; ≤120 lines. Commit, active tasks, what is unverified, next step |
-| `plans/<goal>/` | What are we making, and why? | Intent record, core outcomes, one line per batch, retrospectives |
+| `plans/<goal>/README.md` | What are we making, and why? | Intent record, core outcomes, scope, batch order, one line per finished batch, retrospectives. Short enough for the user to approve in one sitting |
+| `plans/<goal>/execution.md` | Exactly how, and how do we know it is done? | Tasks, exact values, files, and the acceptance table with a status per row. Workers build from this file |
 | `guides/<topic>.md` | How is this done here? | Edit in place; working commands first; note the last successful run. Its scripts live with the project's tools, latest version only |
 
+**Plan and execution are separate files because they change at different speeds.** The user approves the plan; the execution file changes every batch.
+
+- Write `execution.md` whenever a goal takes more than one batch. A single-batch task keeps its acceptance table in the brief.
+- Detail the current batch fully and the next one enough to start. Later batches get one line each: what they prove and what they depend on. Detail written for work nobody has tried yet is usually rewritten.
+- Each task lists: inputs, numbered steps, exact values, files it owns, what must not change, and the acceptance rows it closes. Each value is marked decided, or a starting value to tune.
+- Acceptance status lives only in this table, and task status only in `HANDOFF.md`. Every row has an ID, the check, its guard, who judges, and status plus evidence. Update it in the same commit as the work. Delete rows that no longer serve a core outcome; do not keep a separate ledger.
+- Briefs cite task and row IDs instead of copying them, then add only what is specific to this run: commit, worktree, worker, time limit.
+- If a value in the plan and the execution file disagree, the plan wins and the execution file is fixed at once. If the user's design document disagrees with the plan, ask.
 - Briefs, receipts, logs, and captures are temporary. Before closing a batch, move anything still needed into one of the three.
 - The user's design documents hold design only. Never put process notes there.
 - A new session reads `HANDOFF.md` first. It links the current plan and the guides needed next.
 - Every brief names the guide it follows. If the method changed, fix the guide in the same batch.
 - Never create a second handoff, a dated copy, or a parallel status list. Git keeps history.
 - A single-batch task needs none of these unless it taught something reusable.
+
+### 2.3 Machine facts: shared locally, never in a repository
+
+Host addresses, ports, jump hosts, key and password locations, shared tools and accounts, and per-machine limits belong to the user's machines, not to a project. Keep them in **one local file, `~/.agents/MACHINES.md`** (mode 600), on every machine that runs agents.
+
+- **Read it before any remote work, device use, or dispatch.** If it does not exist, create it from what the user has already told you, then ask only for what is missing.
+- **Never commit it, and never copy its contents into a repository**, public or private: no addresses in docs, guides, scripts, or commit messages. Scripts read addresses from a local config file or environment variable. Repository docs say "see `~/.agents/MACHINES.md`".
+- Write where a password or token is stored. Never write its value.
+- Do not rely on one agent's private memory for these facts. Other sessions and other agent products cannot read it. Point to the file from the global instructions each product loads, such as `AGENTS.md`.
+- Include for each machine: the exact command to enter it and from which machine, what it is for, what must not be done there, and the date last checked. For each shared tool: where it is, which skill or README explains it, and its usage limits.
+- When a fact changes, fix the file at once, copy it to every machine, and compare hashes.
+- **Every brief carries the few lines its worker needs**: how to enter the machine, where the password file is, what not to touch. Do not assume the worker has read the file. A worker outside the user's machines, such as a web assistant, gets no addresses or credentials.
 
 ---
 
@@ -175,6 +196,7 @@ A worker sees only the brief and what it links to. Assume a fresh session with n
 - State the starting point: repo or worktree path, commit, what is already done, what is half-done and where.
 - Number the steps. Give exact paths, commands with arguments, values, names, output locations, time limit, and the condition for stopping.
 - State the known cause and its evidence when there is one. Label a guess as a guess.
+- Give the machine facts this task needs (§2.3): the command to enter the machine, where the password file is, the limits there.
 - Say what must stay untouched, and which earlier instructions are now void. When a plan changes, rewrite the brief so it reads correctly from top to bottom.
 
 **Reference precisely**
@@ -274,10 +296,10 @@ A single-batch task needs only questions 1 and 4, in one or two lines at sign-of
 ## Standard Orchestration Loop
 
 ```text
-1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art: `HANDOFF.md`, the current plan, guides, scripts, last successful run.
+1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art: `HANDOFF.md`, the current plan and execution file, guides, scripts, last successful run. Read `~/.agents/MACHINES.md` (§2.3).
 2. Intent & Roles     -> Write/refresh the durable intent record and core outcomes; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
 3. Prove the path     -> Run one trivial change through the real chain; micro-probe unknowns (§4).
-4. Plan & Split       -> Pick the one core outcome this batch advances; resolve ambiguities, derive the acceptance table, lock contracts + disjoint write scopes; pass each brief through the §5.1 gate.
+4. Plan & Split       -> Pick the one core outcome this batch advances; resolve ambiguities, write its tasks and acceptance rows in `execution.md` (§2.2), lock contracts + disjoint write scopes; pass each brief through the §5.1 gate.
 5. Dispatch Parallel  -> Launch workers; one background wait-any.
 6. Review             -> Reviewer checks receipts + evidence; orchestrator reads only the verdict (and at most the contact sheet).
 7. Refine & Integrate -> One batched delta brief per review; compact or hand off long-lived workers; authorize merge/build; update the acceptance table.
