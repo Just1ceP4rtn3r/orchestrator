@@ -17,10 +17,10 @@ When operating as an **Orchestrator**, your sole responsibilities are **situatio
 | Role | Who | Owns |
 |------|-----|------|
 | Orchestrator | you | intent record, core outcomes, contracts, acceptance table, dispatch, retrospectives, final sign-off |
-| Reviewer | one subagent on the **same model and reasoning effort as the orchestrator**, spawned once at kickoff and reused for every review round (continue it; do not respawn) | read-only inspection of worker evidence against the intent record and acceptance table |
+| Reviewer | one subagent on the **same model and reasoning effort as the orchestrator**, spawned when the first Review step is due (§3.2) and reused for later ones (continue it; do not respawn) | read-only inspection of worker evidence against the intent record and acceptance table |
 | Workers | the Codex sessions / agents the user assigned | all execution, captures, contact sheets, receipts |
 
-The Reviewer is the only subagent the orchestrator creates on its own when the user has assigned Codex workers; never use subagents for execution in that setup. Kick off the Reviewer with the intent record path, the acceptance table, and its output contract (§7).
+The Reviewer is the only subagent the orchestrator creates on its own when the user has assigned Codex workers; never use subagents for execution in that setup. Start the Reviewer with the intent record path, the acceptance table, and its output contract (§7).
 
 ---
 
@@ -98,6 +98,7 @@ Keep three kinds of document, each answering one question. Use the project's exi
 
 - Write `execution.md` whenever a goal takes more than one batch. A single-batch task keeps its acceptance table in the brief.
 - Detail the current batch fully and the next one enough to start. Later batches get one line each: what they prove and what they depend on. Detail written for work nobody has tried yet is usually rewritten.
+- Open the current batch with its deciding check and what happens on a "no" (§3.1). Order its acceptance rows by step, never as one flat list.
 - Each task lists: inputs, numbered steps, exact values, files it owns, what must not change, and the acceptance rows it closes. Each value is marked decided, or a starting value to tune.
 - Acceptance status lives only in this table, and task status only in `HANDOFF.md`. Every row has an ID, the check, its guard, who judges, and status plus evidence. Update it in the same commit as the work. Delete rows that no longer serve a core outcome; do not keep a separate ledger.
 - Briefs cite task and row IDs instead of copying them, then add only what is specific to this run: commit, worktree, worker, time limit.
@@ -140,24 +141,64 @@ During planning—and always **before dispatching workers**—explicitly define 
 ### Acceptance table (mandatory in every brief)
 
 ```markdown
-| ID | Criterion (observable)                           | How to verify                          | Evidence            |
-|----|--------------------------------------------------|----------------------------------------|---------------------|
-| F1 | Changed setting is applied on the device         | set in app, read back from the device  | readback log line   |
-| V1 | Icon is symmetric and has exactly 3 strokes      | contact sheet cells R1-*, R2-*         | sheet.png           |
-| V2 | Transition has ≥10 frames, no blank first frame  | contact sheet row R3                   | sheet.png           |
+| ID | Step    | Criterion (observable)                              | How to verify                         | Evidence          |
+|----|---------|-----------------------------------------------------|---------------------------------------|-------------------|
+| G1 | Gate    | App builds, opens, and the pairing screen is usable | install on the device, open it        | one capture       |
+| D1 | DECIDE  | A first-time user pairs the device without help     | two fresh users, real device          | session notes     |
+| F1 | Harden  | Changed setting is applied on the device            | set in app, read back from the device | readback log line |
+| V1 | Harden  | Transition has ≥10 frames, no blank first frame     | contact sheet row R3                  | sheet.png         |
 ```
 
 - Every row traces back to a line in the intent record.
 - Functional rows are verified by a round trip on the real target (write, then read back from the device or server), never by "the UI accepted the input".
 - Visual rows are checkable properties (count, shape, ordering, presence, timing), not adjectives. Quote the user's original words next to the property they were translated into.
-- A round with any row missing its evidence is rejected, whatever the worker claims.
+- A row without evidence is not passed, whatever the worker claims. A row blocks only the step it belongs to (§3.2): an open Harden row never delays the deciding check.
+
+### 3.1 Name the deciding check
+
+Every batch has exactly one **deciding check**: the check whose "no" would make you redo or drop most of the batch. Name it before writing any brief, mark it `DECIDE` in the table, and put it first in `execution.md`.
+
+**How to find it.** List what must be true for this batch to be worth anything. For each item ask: "If this turns out false, how much of the work is thrown away, and how likely is that?" The item with the most to lose and the least evidence is the deciding check. It is nearly always about the real user, the real target, or the real data, not about the code.
+
+| Kind of work | Usually the deciding check | Not a substitute |
+|---|---|---|
+| Feature people use | A fresh user reaches the result unaided | A script or bot reaches it; the code matches the spec |
+| Integration or device | One real request makes the full round trip on the real target | Mocks, a successful build, a reachable port |
+| Bug fix | The original failure, reproduced first, no longer happens | New unit tests pass |
+| Performance | The real workload on the real hardware meets the target | A microbenchmark |
+| Data migration | Real records survive the trip and read back equal, on a copy | Schema validation |
+| Visual or creative | The person who judges it accepts one finished piece in its real setting | A checklist of sizes and colors |
+| Research or analysis | The key number or claim holds on independent data | A polished report |
+
+Write it as one sentence: "**If** <check> **fails, we** <what gets redone or dropped>." If nothing would be redone, you picked the wrong check.
+
+### 3.2 Order inside a batch (fixed)
+
+```text
+1. Build     only what the deciding check needs
+2. Gate      the few checks without which its answer could not be trusted
+3. DECIDE    run the deciding check
+                no  -> fix the cause it exposed, back to 1. Do not start 4 or 5.
+                yes -> continue
+4. Harden    remaining acceptance rows, edge cases, polish
+5. Review    one independent review of the full diff and evidence (§7)
+6. Integrate merge, deliver, update documents
+```
+
+- **Gate is short.** It holds only: it builds and starts, no errors on the path under test, hard limits the user set are intact, and the orchestrator has looked at the real output once. A row belongs here only if its failure would stop the deciding check or falsify its answer.
+- **Nothing in steps 4 or 5 may delay step 3.** Idle workers may prepare Harden checks in parallel, if they do not change the files under test or hold a machine the deciding check needs.
+- **A defect found early is sorted, not chased.** It blocks only if it would make the deciding check fail or mislead. Everything else goes on the Harden list. An edge case that errs in the user's favor is usually accepted and noted.
+- **Full code review waits for a "yes".** Code that may be rewritten tomorrow is not worth auditing today. After a "yes" it is mandatory before merge.
+- **A "yes" covers only what was tested.** If Harden or Review changes what the deciding check measured, run that check again before merge.
+- **Exception: harm comes first.** If running the deciding check could lose data, leak secrets, spend money, reach real users, or be hard to undo, review that specific risk before step 3.
+- **When reporting progress, name the step the batch is in (Build, Gate, DECIDE, Harden, Review, Integrate) and the deciding check.** If the user cannot tell why a check is running, it is in the wrong place or should not run.
 
 ---
 
 ## 4. Prove the Path, Then the Core, Then Expand
 
 1. **Path.** Before building, run one trivial change through the whole real chain: build, deploy to the real target, observe, deliver. Use time-boxed **micro-probes** for any unverified platform, SDK, API, or environment assumption, and require pass/fail findings with the exact working configuration.
-2. **Core.** Build the thinnest version that lets someone reach the most important or riskiest core outcome, and check that the outcome is met. An outcome that comes late in the flow still gets proven early; build a shortcut to it if needed.
+2. **Core.** Order batches the way §3.2 orders checks: the batch most likely to overturn the plan goes first. Build the thinnest version that lets someone reach the most important or riskiest core outcome, and check that the outcome is met. An outcome that comes late in the flow still gets proven early; build a shortcut to it if needed.
 3. **Expand.** Add breadth and polish only after the core outcome is at least `partial` with evidence.
 
 Probe results override documentation and assumptions. Update affected contracts immediately.
@@ -198,6 +239,7 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
 A worker sees only the brief and what it links to. Assume a fresh session with no history. A brief that fails any line below is not sent.
 
 **Be specific**
+- Say which step of §3.2 this work belongs to and what it unblocks. Work for a later step is not sent while the deciding check waits for a worker or a machine.
 - State the starting point: repo or worktree path, commit, what is already done, what is half-done and where.
 - Number the steps. Give exact paths, commands with arguments, values, names, output locations, time limit, and the condition for stopping.
 - State the known cause and its evidence when there is one. Label a guess as a guess.
@@ -240,7 +282,7 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 ## 7. Evidence-Based Acceptance & Surgical Iteration
 
 - **Accept on evidence, never on claims**: every acceptance row needs a concrete artifact referenced in the receipt.
-- **Review goes through the Reviewer**: After each worker turn, send the Reviewer the receipt path, evidence paths, and changed-file list. Its output contract:
+- **Review happens once per batch, after the deciding check passes and before merge** (§3.2). Until then, check receipts yourself against the Gate rows only. Send the Reviewer the receipt paths, evidence paths, and changed-file list. After fixes, it re-checks only what changed. Its output contract:
   ```text
   verdict: pass | fail
   F1 pass  <one-line reason>
@@ -273,7 +315,7 @@ Observed strengths of Codex workers: implementation, debugging, reproducible tes
 2. **Rework starts with the brief.** When a worker misses, first check whether the brief was specific enough. If not, add the missing standard and say so in the delta brief.
 3. **Concrete standard plus counter-examples for anything visual or felt.** Give measurable properties (count, shape, symmetry, timing, palette values), at least one reference, and explicit "this is wrong" examples (e.g. "no hard-edged patches", "no text over the figure"). The worker must not substitute its own taste where the brief is silent; it stops and asks.
 4. **Targets are paired with a guard.** A numeric target alone gets met at the cost of the experience (faster on the benchmark, but correct input is now sometimes rejected). Every metric row in the acceptance table carries a guard row stating what must not get worse ("correct input is never penalized", "existing controls stay retryable"), and the Reviewer checks both.
-5. **Worker self-checks never close a round.** Visual and feel acceptance is judged by the Reviewer (a different session from the author) on consecutive frames or a real run, never on stills or the worker's description. Prefer author/challenger pairs: one session builds, another is told to find defects and must return reproduction steps and file:line.
+5. **Worker self-checks never pass a row on their own.** Visual and feel acceptance is judged by the Reviewer (a different session from the author) on consecutive frames or a real run, never on stills or the worker's description. Prefer author/challenger pairs: one session builds, another is told to find defects and must return reproduction steps and file:line.
 6. **Analyses must declare assumptions, and the orchestrator checks them.** For simulations, estimates, or "this will always fail" findings, require a list of assumed parameters (load, input rates, timings) and a confidence note. Before turning such a finding into a design change, compare the assumptions against the real values; discard or re-run the conclusion if they differ.
 7. **Compact receipts.** The top of every receipt and reply is at most 8 lines: status, per-row pass/fail with evidence path, deviations, open issues. Detail goes into linked files; send back reports that are hard to scan.
 8. **One question, once.** A worker that hits a real ambiguity reports it as `needs_confirmation` instead of choosing silently. Answer it in the delta brief, and update the intent record if it reveals a gap.
@@ -285,7 +327,7 @@ Observed strengths of Codex workers: implementation, debugging, reproducible tes
 **No next batch is dispatched until the current one has a retrospective.** First bring the acceptance table and the core outcome table up to date. Then record it in `plans/<goal>/` (§2.2), at most 10 lines, and overwrite `HANDOFF.md`:
 
 1. Which core outcome changed status? Cite the evidence.
-2. Did most of the effort go to the weakest important outcome? If not, why?
+2. Did most of the effort go to the weakest important outcome? How much was spent before the deciding check ran? If too much, what moves later next time?
 3. What worked well enough to keep, and what cost the most rework or waiting?
 4. What passed acceptance but did not bring its outcome closer? Is the fault in the criterion, the execution, or the goal or design itself?
 5. Which one outcome does the next batch advance, and what stops?
@@ -301,13 +343,19 @@ A single-batch task needs only questions 1 and 4, in one or two lines at sign-of
 ## Standard Orchestration Loop
 
 ```text
-1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art: `HANDOFF.md`, the current plan and execution file, guides, scripts, last successful run. Read the task's `LOCAL.md` (§2.3).
-2. Intent & Roles     -> Write/refresh the durable intent record and core outcomes; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
-3. Prove the path     -> Run one trivial change through the real chain; micro-probe unknowns (§4).
-4. Plan & Split       -> Pick the one core outcome this batch advances; resolve ambiguities, write its tasks and acceptance rows in `execution.md` (§2.2), lock contracts + disjoint write scopes; pass each brief through the §5.1 gate.
-5. Dispatch Parallel  -> Launch workers; one background wait-any.
-6. Review             -> Reviewer checks receipts + evidence; orchestrator reads only the verdict (and at most the contact sheet).
-7. Refine & Integrate -> One batched delta brief per review; compact or hand off long-lived workers; authorize merge/build; update the acceptance table.
-8. Retrospective      -> Update core outcome status, answer §10, overwrite `HANDOFF.md`. Outcomes remain: back to 4. Stalled for two batches: change approach or ask the user.
-9. Final Sign-off     -> Core outcomes achieved or openly reported as not; all acceptance rows have evidence; hygiene proven; concise user report.
+ONCE PER TASK
+1. Recon (read-only)  -> Workspace, constraints, available workers, prior art: `HANDOFF.md`, current plan and execution file, guides, scripts, last successful run. Read the task's `LOCAL.md` (§2.3).
+2. Intent & Roles     -> Write/refresh the intent record and core outcomes; confirm worker count vs. parallel slices.
+3. Prove the path     -> One trivial change through the real chain; micro-probe unknowns (§4).
+
+EVERY BATCH
+4. Plan               -> Pick the one core outcome to advance. Name the deciding check and what a "no" means (§3.1). Write tasks and rows in `execution.md`, ordered by step. Lock contracts and write scopes. Briefs pass the §5.1 gate.
+5. Build & Gate       -> Dispatch in parallel with one background wait-any. Build only what the deciding check needs, then run the short Gate.
+6. DECIDE             -> Run the deciding check at once. No: fix the cause, back to 5. Yes: go on.
+7. Harden             -> Remaining rows, edge cases, polish, in batched delta briefs.
+8. Review & Integrate -> One independent review of the full diff and evidence; fix; merge; update the acceptance table.
+9. Retrospective      -> Update core outcome status, answer §10, overwrite `HANDOFF.md`. Outcomes remain: back to 4. Stalled for two batches: change approach or ask the user.
+
+ONCE AT THE END
+10. Final sign-off    -> Core outcomes achieved or openly reported as not; every row has evidence; hygiene proven; concise user report.
 ```
