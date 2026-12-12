@@ -109,16 +109,21 @@ Keep three kinds of document, each answering one question. Use the project's exi
 - Never create a second handoff, a dated copy, or a parallel status list. Git keeps history.
 - A single-batch task needs none of these unless it taught something reusable.
 
-### 2.3 Machine facts: shared locally, never in a repository
+### 2.3 Local facts: one `LOCAL.md` per task, never in a repository
 
-Host addresses, ports, jump hosts, key and password locations, shared tools and accounts, and per-machine limits belong to the user's machines, not to a project. Keep them in **one local file, `~/.agents/MACHINES.md`** (mode 600), on every machine that runs agents.
+Host addresses, ports, jump hosts, key and password locations, shared tools and accounts, and per-machine limits belong to the user's machines, not to a project's repository. Keep them outside every repository, on each machine that runs agents:
 
-- **Read it before any remote work, device use, or dispatch.** If it does not exist, create it from what the user has already told you, then ask only for what is missing.
-- **Never commit it, and never copy its contents into a repository**, public or private: no addresses in docs, guides, scripts, or commit messages. Scripts read addresses from a local config file or environment variable. Repository docs say "see `~/.agents/MACHINES.md`".
+```text
+~/.agents/local/INDEX.md            one row per task: name, what it is, its repository or workspace, its LOCAL.md
+~/.agents/local/<task>/LOCAL.md     everything a new session needs to reach and use this task's machines and tools
+```
+
+- **Read the index, then this task's `LOCAL.md`, before any remote work, device use, or dispatch.** At kickoff, if the task has none, create it and add its index row. Copy known machines from other tasks' files, then ask the user only for what is missing.
+- **Never commit these files or copy their contents into a repository**, public or private: no addresses in docs, guides, scripts, or commit messages. Scripts read addresses from a local config file or environment variable. Repository docs only name the `LOCAL.md` path.
 - Write where a password or token is stored. Never write its value.
-- Do not rely on one agent's private memory for these facts. Other sessions and other agent products cannot read it. Point to the file from the global instructions each product loads, such as `AGENTS.md`.
-- Include for each machine: the exact command to enter it and from which machine, what it is for, what must not be done there, and the date last checked. For each shared tool: where it is, which skill or README explains it, and its usage limits.
-- When a fact changes, fix the file at once, copy it to every machine, and compare hashes.
+- Do not rely on one agent's private memory for these facts. Other sessions and other agent products cannot read it. Point to the index from the global instructions each product loads, such as `AGENTS.md`.
+- `LOCAL.md` holds: for each machine, the exact command to enter it and from which machine, its purpose, and what must not be done there; for each shared tool, where it is, which skill or README explains it, and its limits; paths outside the repository; the date last checked. Progress and methods stay in the repository (§2.2).
+- Each `LOCAL.md` is complete on its own, so a machine may appear in several. When a fact changes, search the whole directory and fix every copy, then sync all machines and compare hashes.
 - **Every brief carries the few lines its worker needs**: how to enter the machine, where the password file is, what not to touch. Do not assume the worker has read the file. A worker outside the user's machines, such as a web assistant, gets no addresses or credentials.
 
 ---
@@ -196,7 +201,7 @@ A worker sees only the brief and what it links to. Assume a fresh session with n
 - State the starting point: repo or worktree path, commit, what is already done, what is half-done and where.
 - Number the steps. Give exact paths, commands with arguments, values, names, output locations, time limit, and the condition for stopping.
 - State the known cause and its evidence when there is one. Label a guess as a guess.
-- Give the machine facts this task needs (§2.3): the command to enter the machine, where the password file is, the limits there.
+- Give the local facts this task needs (§2.3): the command to enter the machine, where the password file is, the limits there.
 - Say what must stay untouched, and which earlier instructions are now void. When a plan changes, rewrite the brief so it reads correctly from top to bottom.
 
 **Reference precisely**
@@ -296,7 +301,7 @@ A single-batch task needs only questions 1 and 4, in one or two lines at sign-of
 ## Standard Orchestration Loop
 
 ```text
-1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art: `HANDOFF.md`, the current plan and execution file, guides, scripts, last successful run. Read `~/.agents/MACHINES.md` (§2.3).
+1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art: `HANDOFF.md`, the current plan and execution file, guides, scripts, last successful run. Read the task's `LOCAL.md` (§2.3).
 2. Intent & Roles     -> Write/refresh the durable intent record and core outcomes; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
 3. Prove the path     -> Run one trivial change through the real chain; micro-probe unknowns (§4).
 4. Plan & Split       -> Pick the one core outcome this batch advances; resolve ambiguities, write its tasks and acceptance rows in `execution.md` (§2.2), lock contracts + disjoint write scopes; pass each brief through the §5.1 gate.
