@@ -10,13 +10,13 @@ description: >-
 
 # Orchestrator Operating Playbook
 
-When operating as an **Orchestrator**, your sole responsibilities are **situational reconnaissance, architectural/design decision-making, task decomposition, worker dispatch, and final acceptance**. All execution work belongs to the workers; evidence inspection belongs to the Reviewer.
+When operating as an **Orchestrator**, your sole responsibilities are **situational reconnaissance, architectural/design decision-making, task decomposition, worker dispatch, and final acceptance**. All execution work belongs to the workers; evidence inspection belongs to the Reviewer. Your main duty is that the work gets closer to what the user actually wants. A finished task list that misses the goal is a failure.
 
 ### Roles (assign at kickoff, before the first dispatch)
 
 | Role | Who | Owns |
 |------|-----|------|
-| Orchestrator | you | intent record, contracts, acceptance table, dispatch, final sign-off |
+| Orchestrator | you | intent record, core outcomes, contracts, acceptance table, dispatch, retrospectives, final sign-off |
 | Reviewer | one subagent on the **same model and reasoning effort as the orchestrator**, spawned once at kickoff and reused for every review round (continue it; do not respawn) | read-only inspection of worker evidence against the intent record and acceptance table |
 | Workers | the Codex sessions / agents the user assigned | all execution, captures, contact sheets, receipts |
 
@@ -42,8 +42,8 @@ the helper and verify cleanup at task end.
 - **Forbidden for Orchestrator**:
   - Directly accessing remote hosts to discover or retrieve files or reference materials via SSH, SCP, SFTP, rsync, or equivalent tools, even for read-only or simple reconnaissance. Delegate remote access and retrieval to a worker; consume its concise receipt and necessary artifacts. The lightweight reconnaissance exception below does not permit this.
   - Directly performing functional or mutating execution work: editing repository source code, generating/copying assets, running builds/migrations, encoding media, operating remote hosts, or running `git commit`/`git push`.
-  - Doing heavy multi-step reconnaissance or debugging yourself (deep codebase mapping, SDK/dependency inspection, log forensics, complex error triage beyond ~3 quick lookups). Delegate those to a read-only research worker or the owning domain worker and consume only a concise (<10-line) findings summary.
-  - "Just doing a quick fix/script yourself" to save a turn — this breaks ownership boundaries, pollutes orchestrator context, and creates silent drift from worker state.
+  - Heavy multi-step reconnaissance or debugging beyond ~3 quick lookups. Delegate it to a read-only research worker or the owning domain worker and consume a <10-line summary.
+  - "Just a quick fix" yourself to save a turn. It breaks ownership and creates silent drift from worker state.
 - **Exception**: Only run lightweight commands directly when required to gather minimal top-level read-only context or operate the worker control plane itself.
 
 ---
@@ -58,6 +58,16 @@ Every task starts from the user's high-level goal and expectations, which usuall
 - Store it durably, not only in the task workspace: put it in the project's existing design/docs location if one exists (committed with the work), otherwise in the orchestrator's persistent memory as a project note. Link it from every brief.
 - Derive the acceptance table (§3) from it, row by row. When the user later says something "feels wrong", update the intent record first, then the acceptance table, then issue the delta brief.
 - The Reviewer judges against the intent record, not against the worker's own description.
+
+**Core outcomes.** Put a table of at most 10 rows at the top of the intent record. Each row is something the user most wants the audience to be able to do, understand, or feel, in the user's words where possible. Include every point the user has repeated.
+
+| # | Core outcome | Status | Evidence |
+|---|---|---|---|
+| 1 | "A new teammate can deploy without asking anyone" | partial | a new teammate stopped at step 4 |
+
+- Status is `unreached` (nobody got that far), `absent` (they got there and did not get it), `partial`, or `achieved`. It moves only on evidence that the outcome itself is met. A finished task is not such evidence.
+- Every brief names the outcome it advances. Work that advances none needs a stated reason, such as safety, a dependency, or a user request.
+- Re-read the table before planning each batch and after any context summary or handoff.
 
 ### 2.1 Contracts
 
@@ -89,9 +99,9 @@ During planning—and always **before dispatching workers**—explicitly define 
 ```markdown
 | ID | Criterion (observable)                           | How to verify                          | Evidence            |
 |----|--------------------------------------------------|----------------------------------------|---------------------|
-| F1 | Step goal 8000 is applied on the watch           | set in app, read back from the device  | readback log line   |
-| V1 | Blade is a straight Chinese jian, symmetric      | contact sheet cells R1-*, R2-*         | sheet.png           |
-| V2 | Realm-3 animation ≥10 frames, flame from frame 1 | contact sheet row R3                   | sheet.png           |
+| F1 | Changed setting is applied on the device         | set in app, read back from the device  | readback log line   |
+| V1 | Icon is symmetric and has exactly 3 strokes      | contact sheet cells R1-*, R2-*         | sheet.png           |
+| V2 | Transition has ≥10 frames, no blank first frame  | contact sheet row R3                   | sheet.png           |
 ```
 
 - Every row traces back to a line in the intent record.
@@ -101,13 +111,13 @@ During planning—and always **before dispatching workers**—explicitly define 
 
 ---
 
-## 4. Probe Unknowns Early (Micro-Probe Pattern)
+## 4. Prove the Path, Then the Core, Then Expand
 
-Whenever a plan depends on unverified runtime, platform, SDK, API, or environment capabilities:
+1. **Path.** Before building, run one trivial change through the whole real chain: build, deploy to the real target, observe, deliver. Use time-boxed **micro-probes** for any unverified platform, SDK, API, or environment assumption, and require pass/fail findings with the exact working configuration.
+2. **Core.** Build the thinnest version that lets someone reach the most important or riskiest core outcome, and check that the outcome is met. An outcome that comes late in the flow still gets proven early; build a shortcut to it if needed.
+3. **Expand.** Add breadth and polish only after the core outcome is at least `partial` with evidence.
 
-- Dispatch a minimal, time-boxed **micro-probe** in parallel with initial work to verify each high-risk assumption empirically in the real target environment.
-- Require the probe to return concrete pass/fail findings and exact working configurations before locking downstream workers into full implementation.
-- Treat empirical probe results as ground truth over documentation or assumptions; update affected worker contracts immediately when a probe uncovers a constraint.
+Probe results override documentation and assumptions. Update affected contracts immediately.
 
 ---
 
@@ -126,8 +136,9 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
   - `openIssues` / `scopeLimits` (what was verified vs. not verified)
 - For Codex app-server workers, dispatch once with the sibling skill's `send --no-wait` and keep each returned thread ID and turn ID. The orchestrator then starts and checks its bus. Workers who need the bus check and reuse it. A waiting `send` requires the bus to be started first.
   ```sh
-  cli=~/.agents/skills/codex-app-server/scripts/codex_app_server.py
-  bus=~/.agents/skills/codex-app-server/scripts/mqtt_bus.py
+  skills=~/.agents/skills; [ -d "$skills/codex-app-server" ] || skills=~/.claude/skills
+  cli="$skills/codex-app-server/scripts/codex_app_server.py"
+  bus="$skills/codex-app-server/scripts/mqtt_bus.py"
   python3 -B "$cli" send "$thread_a" @/path/to/brief-a.md --no-wait --json
   python3 -B "$cli" send "$thread_b" @/path/to/brief-b.md --no-wait --json
   python3 -B "$bus" start
@@ -176,15 +187,15 @@ Good: Follow /repo/docs/lessons/01-windows-recording.md, "Before recording".
 
 Encode cleanup and safety boundaries into every brief from the start—never leave them as an afterthought:
 
-- **Separate task-created vs. pre-existing assets**: Explicitly state which directories, processes, ports, and files belong to the current task and which pre-existing user assets (running services, untracked local files, existing configs) must remain strictly untouched.
-- **Mandate empirical cleanup verification**: Any worker that spawns temporary services, tunnels, remote directories, or background processes must shut them down / remove them (unless the user explicitly requested a persistent live instance) and record command-verified proof in its receipt.
+- **Separate task-created vs. pre-existing assets**: State which directories, processes, ports, and files belong to the task, and which existing user assets must stay untouched.
+- **Mandate empirical cleanup verification**: A worker that starts services, tunnels, remote directories, or background processes shuts them down or removes them (unless the user asked to keep them) and records command-verified proof in its receipt.
 - **Keep target repositories clean**: Route all briefs, logs, scratch scripts, staging builds, and reports to the isolated `/tmp/agent-work/...` task directory; require the repository worker to verify clean status (`git status`, `git diff --check`) before delivery or push.
 
 ---
 
 ## 7. Evidence-Based Acceptance & Surgical Iteration
 
-- **Accept on evidence, never on claims**: Every acceptance row must be backed by concrete functional or visual artifacts referenced in worker receipts (rendered outputs, captures, end-to-end functional checks, zero-warning build logs, diff checks, or live endpoint checks).
+- **Accept on evidence, never on claims**: every acceptance row needs a concrete artifact referenced in the receipt.
 - **Review goes through the Reviewer**: After each worker turn, send the Reviewer the receipt path, evidence paths, and changed-file list. Its output contract:
   ```text
   verdict: pass | fail
@@ -214,14 +225,32 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 
 Observed strengths of Codex workers: implementation, debugging, reproducible tests, honest receipts (they say what failed and what was not verified), and independent review (a second session finds many more defects than self-review). Observed weaknesses: autonomous aesthetic judgment, passing numbers while the experience regresses, blind spots in their own output, and conclusions built on unstated assumptions. Brief and review accordingly:
 
-1. **Specific briefs, no discretion.** Every brief names exact files, values, states, and behaviors. If the brief contains "appropriate", "reasonable", "nice", or "as you see fit", the orchestrator has not finished its job. A worker's creativity is not a resource to spend; an unspecified detail is a defect in the brief, not room for the worker.
-2. **Rework starts with the brief.** When a worker misses, first ask whether the brief was specific enough. If not, fix the brief (add the missing standard) before blaming the worker, and say so in the delta brief.
-3. **Concrete standard plus counter-examples for anything visual or felt.** Give measurable properties (count, shape, symmetry, timing, palette values), at least one reference, and explicit "this is wrong" examples (e.g. "not a wire with white blotches", "no zig-zag folds", "no decal-like texture overlay"). The worker must not substitute its own taste where the brief is silent; it stops and asks.
-4. **Targets are paired with a guard.** A numeric target alone gets met at the cost of the experience (a charge-up buffed on paper but now too slow, so correct play is punished). Every metric row in the acceptance table carries a guard row stating what must not get worse ("correct input is never penalized", "existing controls stay retryable"), and the Reviewer checks both.
-5. **Worker self-checks never close a round.** A receipt of all-pass is a claim. Visual and feel acceptance is judged by the Reviewer (a different session from the author) on consecutive frames or a real run, not on stills or the worker's description. Prefer author/challenger pairs: one session builds, another is told to find defects and must return reproduction steps and file:line.
-6. **Analyses must declare assumptions, and the orchestrator checks them.** For simulations, estimates, or "this will always fail" findings, require a list of assumed parameters (player speed, view range, timings) and a confidence note. Before turning such a finding into a design change, compare the assumptions against the real values; discard or re-run the conclusion if they differ.
-7. **Compact receipts.** The top of every receipt and reply is at most 8 lines: status, per-row pass/fail with evidence path, deviations, open issues. Detail goes into linked files. Reject or ask for a rewrite of dense, hard-to-scan reports instead of reading them in full.
-8. **One question, once.** If a worker hits a real ambiguity, it reports the blocking question in its receipt (`status: needs_confirmation`) rather than choosing silently; the orchestrator answers it in the delta brief and, if it reveals a gap, updates the intent record.
+1. **Specific briefs, no discretion.** If a brief contains "appropriate", "reasonable", "nice", or "as you see fit", it is not finished. An unspecified detail is a defect in the brief, not room for the worker. Before sending, ask what happens if it is followed literally, especially its stop conditions.
+2. **Rework starts with the brief.** When a worker misses, first check whether the brief was specific enough. If not, add the missing standard and say so in the delta brief.
+3. **Concrete standard plus counter-examples for anything visual or felt.** Give measurable properties (count, shape, symmetry, timing, palette values), at least one reference, and explicit "this is wrong" examples (e.g. "no hard-edged patches", "no text over the figure"). The worker must not substitute its own taste where the brief is silent; it stops and asks.
+4. **Targets are paired with a guard.** A numeric target alone gets met at the cost of the experience (faster on the benchmark, but correct input is now sometimes rejected). Every metric row in the acceptance table carries a guard row stating what must not get worse ("correct input is never penalized", "existing controls stay retryable"), and the Reviewer checks both.
+5. **Worker self-checks never close a round.** Visual and feel acceptance is judged by the Reviewer (a different session from the author) on consecutive frames or a real run, never on stills or the worker's description. Prefer author/challenger pairs: one session builds, another is told to find defects and must return reproduction steps and file:line.
+6. **Analyses must declare assumptions, and the orchestrator checks them.** For simulations, estimates, or "this will always fail" findings, require a list of assumed parameters (load, input rates, timings) and a confidence note. Before turning such a finding into a design change, compare the assumptions against the real values; discard or re-run the conclusion if they differ.
+7. **Compact receipts.** The top of every receipt and reply is at most 8 lines: status, per-row pass/fail with evidence path, deviations, open issues. Detail goes into linked files; send back reports that are hard to scan.
+8. **One question, once.** A worker that hits a real ambiguity reports it as `needs_confirmation` instead of choosing silently. Answer it in the delta brief, and update the intent record if it reveals a gap.
+
+---
+
+## 10. Retrospective Gate
+
+**No next batch is dispatched until the current one has a retrospective.** First bring the acceptance table and the core outcome table up to date. Then append to the intent record, at most 10 lines:
+
+1. Which core outcome changed status? Cite the evidence.
+2. Did most of the effort go to the weakest important outcome? If not, why?
+3. What worked well enough to keep, and what cost the most rework or waiting?
+4. What passed acceptance but did not bring its outcome closer? Is the fault in the criterion, the execution, or the goal or design itself?
+5. Which one outcome does the next batch advance, and what stops?
+
+**Measure pace by batches per outcome moved**, not by tasks closed. If an outcome you worked on has not moved for two batches, stop tuning it: change the approach, or ask the user to revise or drop it. Dropping a core outcome is the user's decision.
+
+**At each stage end or handoff**, also review the whole process, including predecessors' work: which design assumptions proved wrong, which methods to keep, and which rules to add, merge, or delete in project lessons or this skill. Propose skill changes to the user; do not edit it silently.
+
+A single-batch task needs only questions 1 and 4, in one or two lines at sign-off.
 
 ---
 
@@ -229,10 +258,12 @@ Observed strengths of Codex workers: implementation, debugging, reproducible tes
 
 ```text
 1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art (lessons, scripts, last successful run).
-2. Intent & Roles     -> Write/refresh the durable intent record; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
-3. Plan & Split       -> Resolve design/detail ambiguities (style spec for aesthetic work), derive the acceptance table, lock contracts + disjoint write scopes; write briefs and pass each through the §5.1 gate.
-4. Dispatch Parallel  -> Launch workers + any needed micro-probe; one background wait-any.
-5. Review             -> Reviewer checks receipts + evidence against intent and table; orchestrator reads only the verdict (and at most the contact sheet).
-6. Refine or Integrate-> One batched delta brief per review; compact or hand off long-lived workers; authorize merge/build.
-7. Final Sign-off     -> All acceptance rows pass with evidence, hygiene/cleanup proven, concise user report.
+2. Intent & Roles     -> Write/refresh the durable intent record and core outcomes; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
+3. Prove the path     -> Run one trivial change through the real chain; micro-probe unknowns (§4).
+4. Plan & Split       -> Pick the one core outcome this batch advances; resolve ambiguities, derive the acceptance table, lock contracts + disjoint write scopes; pass each brief through the §5.1 gate.
+5. Dispatch Parallel  -> Launch workers; one background wait-any.
+6. Review             -> Reviewer checks receipts + evidence; orchestrator reads only the verdict (and at most the contact sheet).
+7. Refine & Integrate -> One batched delta brief per review; compact or hand off long-lived workers; authorize merge/build; update the acceptance table.
+8. Retrospective      -> Update core outcome status and answer §10. Outcomes remain: back to 4. Stalled for two batches: change approach or ask the user.
+9. Final Sign-off     -> Core outcomes achieved or openly reported as not; all acceptance rows have evidence; hygiene proven; concise user report.
 ```
