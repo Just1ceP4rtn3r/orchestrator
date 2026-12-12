@@ -54,8 +54,8 @@ the helper and verify cleanup at task end.
 
 Every task starts from the user's high-level goal and expectations, which usually carry core reasoning (why it matters, what must feel right, what must never happen). Capture it before decomposing:
 
-- Write `intent.md` with: **Goal** (the user's words, quoted), **Core thinking** (the reasons and principles behind the goal), **Must / Must not** lines, **References** (prior versions, examples, assets), and **Open questions** resolved with the user.
-- Store it durably, not only in the task workspace: put it in the project's existing design/docs location if one exists (committed with the work), otherwise in the orchestrator's persistent memory as a project note. Link it from every brief.
+- Write it in `plans/<goal>/` (§2.2) with: **Goal** (the user's words, quoted), **Core thinking** (the reasons and principles behind the goal), **Must / Must not** lines, **References** (prior versions, examples, assets), and **Open questions** resolved with the user.
+- Link it from every brief.
 - Derive the acceptance table (§3) from it, row by row. When the user later says something "feels wrong", update the intent record first, then the acceptance table, then issue the delta brief.
 - The Reviewer judges against the intent record, not against the worker's own description.
 
@@ -82,6 +82,23 @@ Before dispatching workers, eliminate all ambiguity, lock explicit contracts, an
 4. **Fail closed on contract drift**: Instruct workers to stop and report back if an upstream output deviates from the agreed contract (e.g., missing/extra files, incompatible schema) rather than silently altering shared files or improvising around the mismatch. Every deviation from the brief goes under `deviations` in the receipt; a non-empty list blocks acceptance until the orchestrator rules on it.
 5. **No defensive gating**: Workers must never disable or grey out controls after timeouts or errors, add automatic fallbacks, or silently skip a feature. Every control stays retryable. If a feature looks unsupported, test it and report; do not disable it. Put this line in every brief.
 6. **Stage integration explicitly**: Keep exploratory or generated deliverables in an isolated staging area until reviewed; only then instruct the owning integration worker to merge them into the target repository.
+
+### 2.2 Durable documents
+
+Keep three kinds of document, each answering one question. Use the project's existing docs location, otherwise `docs/`. Commit them with the work. If the project has no repository, use the orchestrator's persistent memory.
+
+| Document | Question | Update rule |
+|---|---|---|
+| `HANDOFF.md` | Where are we now? | Overwrite every batch; ≤120 lines. Commit, active tasks, what is unverified, next step |
+| `plans/<goal>/` | What are we making, and why? | Intent record, core outcomes, one line per batch, retrospectives |
+| `guides/<topic>.md` | How is this done here? | Edit in place; working commands first; note the last successful run. Its scripts live with the project's tools, latest version only |
+
+- Briefs, receipts, logs, and captures are temporary. Before closing a batch, move anything still needed into one of the three.
+- The user's design documents hold design only. Never put process notes there.
+- A new session reads `HANDOFF.md` first. It links the current plan and the guides needed next.
+- Every brief names the guide it follows. If the method changed, fix the guide in the same batch.
+- Never create a second handoff, a dated copy, or a parallel status list. Git keeps history.
+- A single-batch task needs none of these unless it taught something reusable.
 
 ---
 
@@ -132,7 +149,7 @@ Keep inter-agent communication deterministic, auditable, and immune to shell/ter
   - `verification` (commands run, pass/fail counts, diagnostic warnings, objective metrics)
   - `cleanup` (proof that temporary processes/ports/files were cleaned up, when applicable)
   - `deviations` (every departure from the brief; empty list if none)
-  - `lessonsUpdated` (path of the lesson or script corrected, or `none` with a reason; see §5.1)
+  - `guidesUpdated` (path of the guide or script corrected, or `none` with a reason; see §5.1)
   - `openIssues` / `scopeLimits` (what was verified vs. not verified)
 - For Codex app-server workers, dispatch once with the sibling skill's `send --no-wait` and keep each returned thread ID and turn ID. The orchestrator then starts and checks its bus. Workers who need the bus check and reuse it. A waiting `send` requires the bus to be started first.
   ```sh
@@ -161,15 +178,15 @@ A worker sees only the brief and what it links to. Assume a fresh session with n
 - Say what must stay untouched, and which earlier instructions are now void. When a plan changes, rewrite the brief so it reads correctly from top to bottom.
 
 **Reference precisely**
-- Before writing, search for prior art: project lessons/runbooks, earlier briefs and receipts, scripts, and the last run that worked. **Read it yourself** and check that it still matches the current code.
+- Before writing, search for prior art: project guides, earlier briefs and receipts, scripts, and the last run that worked. **Read it yourself** and check that it still matches the current code.
 - If the work has been done before, the first line of the brief names the exact document and section to follow, plus the last successful run (path, commit, script version) as the baseline to reproduce.
 - Each reference has an absolute path on the machine where the worker runs, the section, function, or line range, and one clause on what to take from it. Confirm the path exists there.
 - Quote the decisive lines in the brief itself. Links carry the detail; a requirement the worker must not miss never lives only behind a link.
 - If several versions of a script or document exist, name the one to use and say why the others are wrong.
 
 ```text
-Bad:  Known methods are in docs/lessons/. Get Windows recording working.
-Good: Follow /repo/docs/lessons/01-windows-recording.md, "Before recording".
+Bad:  Known methods are in docs/guides/. Get Windows recording working.
+Good: Follow /repo/docs/guides/windows-recording.md, "Before recording".
       Baseline that worked: /work/captures/c11a9, made with /work/scripts/c11/win/observe.gd.
       Do not use /work/scripts/win/observe.gd: it writes no "frame" row on the menu, so the
       launcher reports launch-timeout after 180 s while the game is running normally.
@@ -179,9 +196,9 @@ Good: Follow /repo/docs/lessons/01-windows-recording.md, "Before recording".
 - A cause stated in a receipt is a hypothesis. Require the raw log path and the deciding lines quoted. Open those lines before accepting the cause or changing the approach.
 - When something that used to work fails, compare it with the last successful run first. Replace a proven method only after the evidence shows the method itself is at fault.
 
-**Write lessons back**
-- Whoever gets a method working updates the original lesson and its script in the same turn, if the project allows it, and marks anything unverified. The receipt has a `lessonsUpdated` line with the path, or `none` with a reason.
-- Put preconditions and failure checks at the top of the lesson. A caveat at the bottom of a page does not get read.
+**Write methods back**
+- Whoever gets a method working updates the original guide and its script in the same turn, if the project allows it, and marks anything unverified. The receipt has a `guidesUpdated` line with the path, or `none` with a reason.
+- Put preconditions and failure checks at the top of the guide. A caveat at the bottom of a page does not get read.
 
 ## 6. Pre-Baked Hygiene, Safety & Asset Ownership
 
@@ -238,7 +255,7 @@ Observed strengths of Codex workers: implementation, debugging, reproducible tes
 
 ## 10. Retrospective Gate
 
-**No next batch is dispatched until the current one has a retrospective.** First bring the acceptance table and the core outcome table up to date. Then append to the intent record, at most 10 lines:
+**No next batch is dispatched until the current one has a retrospective.** First bring the acceptance table and the core outcome table up to date. Then record it in `plans/<goal>/` (§2.2), at most 10 lines, and overwrite `HANDOFF.md`:
 
 1. Which core outcome changed status? Cite the evidence.
 2. Did most of the effort go to the weakest important outcome? If not, why?
@@ -248,7 +265,7 @@ Observed strengths of Codex workers: implementation, debugging, reproducible tes
 
 **Measure pace by batches per outcome moved**, not by tasks closed. If an outcome you worked on has not moved for two batches, stop tuning it: change the approach, or ask the user to revise or drop it. Dropping a core outcome is the user's decision.
 
-**At each stage end or handoff**, also review the whole process, including predecessors' work: which design assumptions proved wrong, which methods to keep, and which rules to add, merge, or delete in project lessons or this skill. Propose skill changes to the user; do not edit it silently.
+**At each stage end or handoff**, also review the whole process, including predecessors' work: which design assumptions proved wrong, which methods to keep, and which rules to add, merge, or delete in project guides or this skill. Propose skill changes to the user; do not edit it silently.
 
 A single-batch task needs only questions 1 and 4, in one or two lines at sign-off.
 
@@ -257,13 +274,13 @@ A single-batch task needs only questions 1 and 4, in one or two lines at sign-of
 ## Standard Orchestration Loop
 
 ```text
-1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art (lessons, scripts, last successful run).
+1. Recon (read-only)  -> Map workspace, constraints, available workers, and prior art: `HANDOFF.md`, the current plan, guides, scripts, last successful run.
 2. Intent & Roles     -> Write/refresh the durable intent record and core outcomes; spawn the Reviewer (same model + effort); confirm worker count vs. parallel slices.
 3. Prove the path     -> Run one trivial change through the real chain; micro-probe unknowns (§4).
 4. Plan & Split       -> Pick the one core outcome this batch advances; resolve ambiguities, derive the acceptance table, lock contracts + disjoint write scopes; pass each brief through the §5.1 gate.
 5. Dispatch Parallel  -> Launch workers; one background wait-any.
 6. Review             -> Reviewer checks receipts + evidence; orchestrator reads only the verdict (and at most the contact sheet).
 7. Refine & Integrate -> One batched delta brief per review; compact or hand off long-lived workers; authorize merge/build; update the acceptance table.
-8. Retrospective      -> Update core outcome status and answer §10. Outcomes remain: back to 4. Stalled for two batches: change approach or ask the user.
+8. Retrospective      -> Update core outcome status, answer §10, overwrite `HANDOFF.md`. Outcomes remain: back to 4. Stalled for two batches: change approach or ask the user.
 9. Final Sign-off     -> Core outcomes achieved or openly reported as not; all acceptance rows have evidence; hygiene proven; concise user report.
 ```
