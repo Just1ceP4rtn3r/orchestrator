@@ -18,7 +18,9 @@ description: >-
 
 ### Roles and recommended division of work
 
-Assign responsibilities at kickoff, before the first dispatch. The four specialties under Workers are optional. One Worker may combine compatible duties. Keep write scopes disjoint (§2.1) and review independent (§7).
+**Before the first dispatch**, follow the user's existing assignments and delegation limits. For unresolved choices, recommend roles and headcount for parallel work, briefly compare viable alternatives, and wait for the user to choose or delegate. Record the arrangement and limits in the intent record. Adjust within those limits without asking again.
+
+Worker specialties are optional and may be combined when compatible. Keep write scopes disjoint (§2.1) and review independent (§7).
 
 | Role | When to assign | Responsibility |
 |------|----------------|----------------|
@@ -334,7 +336,6 @@ Encode cleanup and safety boundaries into every brief from the start—never lea
 - Target 5–15 minutes per worker turn. Split larger work at contract boundaries; batch small fixes instead of sending a turn per tweak.
 - Use `steer` only to correct the turn that is currently running. Use a new turn for new work.
 - Track turns per worker thread. When a thread passes ~12 turns, or its turns run more than 2× slower than its early turns, compact it while idle (`codex_app_server.py compact THREAD`, then confirm with `list` that it is idle again before the next send). If that is unavailable or does not help, have the worker write `reports/<worker>-handoff.md` (state, paths, open items) and ask the user for a fresh session. Never start one yourself.
-- At kickoff, list the parallelizable slices and tell the user how many workers the plan can use; do not wait for the user to offer more.
 - Never `sleep`-poll artifacts, panes, or devices. Wait on turn completion or receipts only.
 
 ---
@@ -377,7 +378,7 @@ A single-batch task needs only questions 1 and 4, in one or two lines at sign-of
 ```text
 ONCE PER TASK
 1. Recon (read-only)  -> Workspace, constraints, available workers, prior art: `HANDOFF.md`, current plan and execution file, guides, scripts, last successful run. Read the task's `LOCAL.md` (§2.3).
-2. Intent & Roles     -> Write/refresh the intent record and core outcomes; confirm worker count vs. parallel slices.
+2. Intent & Roles     -> Update intent and core outcomes. Apply the Roles guidance above.
 3. Prove the path     -> One trivial change through the real chain; micro-probe unknowns (§4).
 
 EVERY BATCH
