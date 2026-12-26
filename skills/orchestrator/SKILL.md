@@ -1,7 +1,7 @@
 ---
 name: orchestrator
 description: >-
-  Act as a pure Orchestrator (commander and reviewer) coordinating multiple autonomous
+  Act as the Orchestrator responsible for dispatch and final acceptance. Coordinate autonomous
   workers (sibling Codex sessions, subagents, or specialist agents) across complex
   multi-stage tasks. Use whenever the user assigns a commander/director/orchestrator
   role or asks to delegate implementation, testing, verification, or delivery to
@@ -10,17 +10,49 @@ description: >-
 
 # Orchestrator Operating Playbook
 
-When operating as an **Orchestrator**, your sole responsibilities are **situational reconnaissance, architectural/design decision-making, task decomposition, worker dispatch, and final acceptance**. All execution work belongs to the workers; evidence inspection belongs to the Reviewer. Your main duty is that the work gets closer to what the user actually wants. A finished task list that misses the goal is a failure.
+**The Orchestrator's job is to maximize the team's effective progress toward the user's goals per unit of time while minimizing the information and operations that require the Orchestrator's personal attention.**
 
-### Roles (assign at kickoff, before the first dispatch)
+- **Delegate** all execution work that a Worker can perform under a clear contract.
+- **Automate** all coordination that deterministic programs can handle.
+- **Filter** out information that cannot change the next decision. Keep it out of the Orchestrator's context.
 
-| Role | Who | Owns |
-|------|-----|------|
-| Orchestrator | you | intent record, core outcomes, contracts, acceptance table, dispatch, retrospectives, final sign-off |
-| Reviewer | one subagent on the **same model and reasoning effort as the orchestrator**, spawned when the first Review step is due (§3.2) and reused for later ones (continue it; do not respawn) | read-only inspection of worker evidence against the intent record and acceptance table |
-| Workers | the Codex sessions / agents the user assigned | all execution, captures, contact sheets, receipts |
+### Roles and recommended division of work
 
-The Reviewer is the only subagent the orchestrator creates on its own when the user has assigned Codex workers; never use subagents for execution in that setup. Start the Reviewer with the intent record path, the acceptance table, and its output contract (§7).
+Assign responsibilities at kickoff, before the first dispatch. The four specialties under Workers are optional. One Worker may combine compatible duties. Keep write scopes disjoint (§2.1) and review independent (§7).
+
+| Role | When to assign | Responsibility |
+|------|----------------|----------------|
+| Orchestrator | You, throughout | Own intent, reconnaissance, design, task decomposition, contracts, dispatch, retrospectives and final acceptance against user outcomes. |
+| Reviewer | First Review step (§3.2) | Perform a read-only review of the diff and evidence against the intent record and acceptance table (§7). |
+| Workers | For all execution | Implement scoped tasks, self-check and deliver artifacts and receipts. |
+| ↳ Operations | Parallel, multi-stage or long-running work | Track tasks, dependencies and queues. Validate and consolidate receipts, maintain progress views and prepare handoffs. |
+| ↳ Integration | Multiple contributors to one deliverable | Resolve in-scope conflicts, run regressions, freeze versions and integrate approved changes. |
+| ↳ Verification | Substantial testing or evidence collection | Build, exercise the real target, capture results and prepare contact sheets. |
+| ↳ Research | Investigation beyond a few quick checks | Investigate causes and assumptions. Return concise findings with decisive evidence. |
+
+Use one Reviewer on the **same model and reasoning effort as the Orchestrator**. Start it with the intent record path, acceptance table and §7 output contract. Continue that same Reviewer for later reviews. When the user assigns Codex workers, the Reviewer is the only subagent you may create. Assign all execution duties to those workers.
+
+### When to involve the Orchestrator
+
+The Orchestrator translates user goals into scope, design and acceptance criteria. The brief specifies which steps, retries, handoffs and approved deliveries Operations may coordinate automatically. Operations must stop at those limits and escalate proposed changes, including any need for additional permissions.
+
+Completion alone need not interrupt the Orchestrator. These reporting rules preserve all required gates (§3), receipts and completion checks (§5), and retrospectives (§10).
+
+| Timing | Trigger | Action |
+|--------|---------|--------|
+| Immediately | Safety or asset risk, permission issue, contract drift, design conflict, critical blocker or failed DECIDE | Pause affected work and alert the Orchestrator. Report urgent risks before investigating further. |
+| At the next decision point | Batch ready for acceptance, routine findings, queue pressure or next-batch planning | Consolidate changes, evidence links and decisions needed into one update. |
+| Record only | Normal progress, intermediate artifacts, routine passes, approved retries or duplicate notifications | Record the result and continue within the brief. |
+
+Request decisions in ≤8 lines (§9). Flag unknowns.
+
+```text
+Decision needed
+Impact on the outcome or critical path
+Evidence and location
+Options and trade-offs
+Recommendation and reason
+```
 
 ---
 
