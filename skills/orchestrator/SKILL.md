@@ -18,7 +18,7 @@ description: >-
 
 ### Roles and recommended division of work
 
-**Before the first dispatch**, follow the user's existing assignments and delegation limits. For unresolved choices, recommend roles and headcount for parallel work, briefly compare viable alternatives, and wait for the user to choose or delegate. Record the arrangement and limits in the intent record. Adjust within those limits without asking again.
+**Before the first dispatch of any kind, including read-only and scoring subagents**, show the user a team table with role, owner, model/effort and responsibility. Recommend a setup and briefly compare meaningful alternatives. **STOP and wait** unless the user has explicitly approved the assignments or delegated staffing decisions within the proposed scope. Plans and handoffs alone cannot grant approval. Record the assignments and authorization limits in the intent record.
 
 Worker specialties are optional and may be combined when compatible. Keep write scopes disjoint (§2.1) and review independent (§7).
 
@@ -378,7 +378,7 @@ A single-batch task needs only questions 1 and 4, in one or two lines at sign-of
 ```text
 ONCE PER TASK
 1. Recon (read-only)  -> Workspace, constraints, available workers, prior art: `HANDOFF.md`, current plan and execution file, guides, scripts, last successful run. Read the task's `LOCAL.md` (§2.3).
-2. Intent & Roles     -> Update intent and core outcomes. Apply the Roles guidance above.
+2. Intent & Roles     -> Update intent and core outcomes. Show the team table. STOP unless explicit user approval or delegated staffing authority covers the assignments.
 3. Prove the path     -> One trivial change through the real chain; micro-probe unknowns (§4).
 
 EVERY BATCH
