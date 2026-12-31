@@ -543,7 +543,15 @@ def cmd_compact(client: AppServerClient, args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Control local Codex sessions via app-server Unix socket")
+    if sys.argv[1:2] == ["--agy"]:
+        import agy_backend
+        try:
+            return agy_backend.main(sys.argv[2:], load_text)
+        except CommandError as exc:
+            print(json.dumps(exc.details, separators=(",", ":")), file=sys.stderr)
+            raise SystemExit(1) from None
+    parser = argparse.ArgumentParser(description="Control local Codex sessions via app-server Unix socket",
+                                     epilog="Put --agy first to control agy workers instead: --agy --help")
     parser.add_argument("--socket", default=DEFAULT_SOCKET, help="Path to Codex app-server Unix socket")
     sub = parser.add_subparsers(dest="cmd", required=True)
 

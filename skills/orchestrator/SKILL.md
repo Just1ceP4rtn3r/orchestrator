@@ -2,7 +2,7 @@
 name: orchestrator
 description: >-
   Act as the Orchestrator responsible for dispatch and final acceptance. Coordinate autonomous
-  workers (sibling Codex sessions, subagents, or specialist agents) across complex
+  workers (sibling Codex or agy sessions, subagents, or specialist agents) across complex
   multi-stage tasks. Use whenever the user assigns a commander/director/orchestrator
   role or asks to delegate implementation, testing, verification, or delivery to
   multiple worker agents in parallel.

@@ -1,9 +1,9 @@
 # Orchestrator
 
-Coordinate parallel Codex workers and collect their results. The skills use Python 3. App-server completion waits also require Mosquitto, its publish/subscribe clients, and `lsof`.
+Coordinate parallel Codex and agy workers and collect their results. The skills use Python 3. App-server completion waits also require Mosquitto, its publish/subscribe clients, and `lsof`.
 
 - `skills/orchestrator/` contains the delegation playbook, its on-demand references for briefs, acceptance and documents, a compatibility command for worker-turn waits, and a file receipt watcher.
-- `skills/codex-app-server/` contains a CLI and protocol reference for controlling workers through the local Codex app-server socket.
+- `skills/codex-app-server/` contains a CLI and protocol reference for controlling Codex workers through the local app-server socket. With `--agy` it controls agy (Antigravity CLI) sessions in tmux, locally or over SSH. See [agy workers](skills/codex-app-server/SKILL.md#agy-workers).
 
 ## Install
 

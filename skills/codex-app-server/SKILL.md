@@ -1,9 +1,11 @@
 ---
 name: codex-app-server
-description: Dispatch work to Codex sessions over the local app-server socket and wait for exact turn results through MQTT.
+description: Control Codex and agy (Antigravity CLI) worker sessions, local or over SSH. Dispatch work, steer, interrupt, compact, and wait in the background for exact turn results. Codex uses the app-server socket and MQTT, agy uses tmux.
 ---
 
 # Codex app-server and MQTT
+
+For agy workers, read [agy workers](#agy-workers) and the discovery rules below. The other sections cover Codex.
 
 ## Remote workers over SSH
 
@@ -44,6 +46,35 @@ Whenever `codex-app-server` is enabled, the **first step before any dispatch** i
 3. Map each candidate with its tmux pane (if any), `CODEX_HOME` / socket, thread ID, status (`idle`/`active`), working directory (`cwd`), and title/preview.
 4. Present the discovered candidates to the user as selectable options (e.g., via `ask_question` / `AskUserQuestion` with multi-select when multiple workers are needed, or a concise numbered list if no interactive prompt tool is available) so the user decides which workers to assign.
 5. **Strict prohibition**: NEVER spawn or start a new worker thread (`codex_app_server.py start`, a new tmux pane, or a headless thread) on your own—not even as a fallback if a selected thread errors or looks uninitialized. If no suitable worker is available or a selected worker fails, report the issue and ask the user to pick another existing worker or explicitly approve creating one.
+
+## agy workers
+
+The same CLI controls interactive agy (Antigravity CLI) sessions running in tmux.
+Put `--agy` first. Commands and result fields match Codex: `list`, `read`, `send`,
+`steer`, `interrupt`, `compact`, `wait`, `wait-any`, `start`. MQTT, a bus and a
+socket tunnel are not used. Worker hosts need Linux, tmux and Python 3.
+
+```sh
+skills=~/.agents/skills; [ -d "$skills/codex-app-server" ] || skills=~/.claude/skills
+CLI="$skills/codex-app-server/scripts/codex_app_server.py"
+# Drop the --ssh options for workers on this machine.
+python3 -B "$CLI" --agy --ssh user@host --ssh-port 2222 list
+python3 -B "$CLI" --agy --ssh user@host --ssh-port 2222 send THREAD @/absolute/path/brief.txt --no-wait
+python3 -B "$CLI" --agy --ssh user@host --ssh-port 2222 wait-any THREAD_A/TURN_A THREAD_B/TURN_B --timeout 3500 --json  # background job
+```
+
+- **Discovery**: `list` covers every agy process in tmux under your user, across separate `HOME` directories and tmux servers. The user still selects the workers, and you never `start` one unasked. A session without a conversation yet is listed and addressed by its pane, such as `%5`; `send` returns its thread ID.
+- **IDs**: a thread is the conversation UUID and a turn is a step number. Pass both exactly as `send` returned them.
+- **SSH**: briefs are read locally and nothing is installed remotely. `wait` and `wait-any` reattach after a lost connection. A lost `send` reports `uncertain`: check with `read` and never resend blindly. Run one `wait-any` per host.
+- **Waiting**: run it as a host background job, exactly as for Codex; the host wakes you when it exits. Status is `completed`, `failed`, `interrupted`, `needs_input` or `exited`. Only `completed` exits 0. The others exit 2, and errors such as `wait_timeout` exit 1.
+- **Background tasks**: a turn finishes only after the worker's background tasks end, because agy resumes the turn when they do. If the worker deliberately leaves one running, such as a dev server, add `--ignore-background`.
+- **`needs_input`**: the worker shows a question or approval, and the result includes its screen. Pick with `answer THREAD --option N`, then wait on the same turn again. Take approvals and user decisions to the user.
+- **`steer`** delivers at the worker's next step and stays in the same turn. Use it only while the turn is running.
+- **`send` refuses** with `"dispatched": false` when the worker is busy, its input box holds a draft, or the pane is in copy mode. Never clear someone's draft; ask the user. `screen THREAD` shows the pane.
+- **`compact`** returns a turn ID. Wait on it before the next `send`.
+- Dispatch journals are on the worker host in `/tmp/agent-work/codex-app-server/agy`; set `AGY_WORKER_DIR` there to move them.
+
+agy publishes no API for controlling a running session from outside, so this backend types into the pane and reads agy's own state files. Checked with agy 1.6.6 and 1.6.7. After an agy upgrade, run `list` and one trivial turn before real work.
 
 ## Orchestrate with short receipts
 

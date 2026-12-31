@@ -103,6 +103,10 @@ Observed strengths of Codex workers: implementation, debugging, reproducible tes
 7. **Compact receipts.** The top of every receipt and reply is at most 8 lines: result, per-row pass/fail with evidence path, failed, unverified, deviations. Detail goes into linked files; send back reports that are hard to scan.
 8. **One question, once.** A worker that hits a real ambiguity reports it as `needs_confirmation` instead of choosing silently. Answer it in the delta brief, and update the intent record if it reveals a gap.
 
+## agy workers
+
+Control them with the same CLI and `--agy` first. Dispatch, background waits, steering and compaction work as for Codex, without the bus. See "agy workers" in the codex-app-server skill.
+
 ## Remote Codex sessions
 
 For SSH workers use the sibling codex-app-server skill's `scripts/ssh_socket.py`
