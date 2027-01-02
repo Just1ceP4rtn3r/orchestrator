@@ -354,15 +354,24 @@ def write_journal(path, record):
     os.replace(temp, path)
 
 
-def dispatch(target, text):
+def deliver_queued(w):
+    """Enter only queues while a turn runs; alt+m delivers at the next step."""
+    if "alt+m to send" not in w.screen(12):
+        return False
+    w.tmux("send-keys", "-t", w.pane, "M-m")
+    return True
+
+
+def dispatch(target, text, ready=("idle", "background")):
+    """Start a turn. With only background tasks left, agy takes input at once and keeps them running."""
     if text.lstrip().startswith("!"):
         raise CommandError("shell_mode_prompt", threadId=target, dispatched=False)
     w = find_worker(target)
     with pane_lock(w):
-        conv = w.conversation()
+        conv, state = w.conversation(), "idle"
         if conv:
             state = run_state(w.data, conv)
-            if state != "idle":
+            if state not in ready:
                 raise CommandError("worker_busy", threadId=conv, state=state, dispatched=False)
         elif not target.startswith("%"):
             raise CommandError("worker_not_found", threadId=target, dispatched=False)
@@ -373,7 +382,12 @@ def dispatch(target, text):
         write_journal(path, record)
         w.tmux("send-keys", "-t", w.pane, "Enter")
 
+        queued = []
+
         def started():
+            # A background task may have woken the worker between the check and Enter.
+            if state == "background" and not queued and deliver_queued(w):
+                queued.append(True)
             current = conv or w.conversation()
             if current:
                 for row in transcript(w.data, current):
@@ -384,9 +398,10 @@ def dispatch(target, text):
             write_journal(path, dict(record, status="uncertain"))
             raise CommandError("dispatch_uncertain", threadId=conv or target, journal=str(path), screen=w.screen(10))
         write_journal(path, dict(record, threadId=hit[0], turnId=str(hit[1]), status="started"))
-        # Wait for the summary to leave idle so an immediate wait cannot see the previous turn's state.
-        until(lambda: run_state(w.data, hit[0]) != "idle", 3)
-        return {"threadId": hit[0], "journal": str(path), "turnId": str(hit[1]), "started": True}
+        # Wait for the summary to change so an immediate wait cannot see the previous turn's state.
+        until(lambda: run_state(w.data, hit[0]) != state, 3)
+        result = {"threadId": hit[0], "journal": str(path), "turnId": str(hit[1]), "started": True}
+        return {**result, "backgroundTasks": True} if state == "background" else result
 
 
 # ---------- commands ----------
@@ -452,28 +467,37 @@ def active(args):
 
 def cmd_steer(args):
     w, conv, state = active(args)
-    if state != "running":
+    if state not in ("running", "background"):
         raise CommandError("no_active_turn", threadId=conv, state=state, dispatched=False)
     if args.prompt.lstrip().startswith(("!", "/")):
         raise CommandError("command_prompt", threadId=conv, dispatched=False)
     with pane_lock(w):
-        if args.turn_id is not None and turn_rows(transcript(w.data, conv), conv, args.turn_id)[1]:
+        rows = transcript(w.data, conv)
+        if args.turn_id is not None and turn_rows(rows, conv, args.turn_id)[1]:
             raise CommandError("turn_not_active", threadId=conv, turnId=str(args.turn_id), dispatched=False)
+        before = max((r["step_index"] for r in rows), default=-1)
         type_text(w, args.prompt, threadId=conv)
         steer_file(conv).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with open(steer_file(conv), "a") as f:
             f.write(digest(args.prompt) + "\n")
         w.tmux("send-keys", "-t", w.pane, "Enter")
-        # Enter only queues until the turn ends; alt+m delivers at the next step.
-        if until(lambda: "alt+m to send" in w.screen(12), 2):
-            w.tmux("send-keys", "-t", w.pane, "M-m")
-        emit({"threadId": conv, "steered": True})
+
+        def delivered():
+            return any(is_input(r) and r["step_index"] > before for r in transcript(w.data, conv))
+        # With only background tasks left, Enter delivers at once and nothing is queued.
+        until(lambda: delivered() or deliver_queued(w), 2)
+        seen = until(delivered, 5)
+        if seen and state == "background":
+            until(lambda: run_state(w.data, conv) != state, 3)
+        emit({"threadId": conv, "steered": True, "delivered": bool(seen)})
 
 
 def cmd_interrupt(args):
     w, conv, state = active(args)
     if state not in ("running", "needs_input"):
-        raise CommandError("no_active_turn", threadId=conv, state=state)
+        # Escape does not stop background tasks; it arms agy's rewind instead.
+        hint = {"hint": "only background tasks are left; steer the worker to stop them"} if state == "background" else {}
+        raise CommandError("no_active_turn", threadId=conv, state=state, **hint)
     if args.turn_id is not None and turn_rows(transcript(w.data, conv), conv, args.turn_id)[1]:
         raise CommandError("turn_not_active", threadId=conv, turnId=str(args.turn_id))
     if w.prompt() == "copy_mode":
@@ -496,7 +520,7 @@ def cmd_answer(args):
 
 
 def cmd_compact(args):
-    emit({**dispatch(args.thread_id, "/compact"), "compactStarted": True})
+    emit({**dispatch(args.thread_id, "/compact", ready=("idle",)), "compactStarted": True})
 
 
 def cmd_start(args):
@@ -576,7 +600,7 @@ def build_parser():
     add("list", cmd_list, "List agy workers in tmux", None)
     add("read", cmd_read, "Recent turns and replies", conv_arg).add_argument("--turns", type=int, default=3)
     add("screen", cmd_screen, "Show the worker's pane").add_argument("--lines", type=int, default=30)
-    p = add("send", cmd_send, "Start a turn on an idle worker")
+    p = add("send", cmd_send, "Start a turn on a worker that is idle or has only background tasks left")
     p.add_argument("prompt")
     p.add_argument("--no-wait", action="store_true")
     p.add_argument("--timeout", type=timeout_arg, default=600.0)
@@ -587,7 +611,7 @@ def build_parser():
     p = add("wait-any", cmd_wait_any, "Wait for any THREAD/TURN pair", None)
     p.add_argument("pairs", nargs="+", type=pair_arg)
     waits(p, 600.0)
-    p = add("steer", cmd_steer, "Add guidance to the running turn")
+    p = add("steer", cmd_steer, "Add guidance to the current turn, also while it waits on background tasks")
     p.add_argument("prompt")
     p.add_argument("--turn-id", type=int)
     add("interrupt", cmd_interrupt, "Interrupt the running turn").add_argument("--turn-id", type=int)

@@ -67,10 +67,10 @@ python3 -B "$CLI" --agy --ssh user@host --ssh-port 2222 wait-any THREAD_A/TURN_A
 - **IDs**: a thread is the conversation UUID and a turn is a step number. Pass both exactly as `send` returned them.
 - **SSH**: briefs are read locally and nothing is installed remotely. `wait` and `wait-any` reattach after a lost connection. A lost `send` reports `uncertain`: check with `read` and never resend blindly. Run one `wait-any` per host.
 - **Waiting**: run it as a host background job, exactly as for Codex; the host wakes you when it exits. Status is `completed`, `failed`, `interrupted`, `needs_input` or `exited`. Only `completed` exits 0. The others exit 2, and errors such as `wait_timeout` exit 1.
-- **Background tasks**: a turn finishes only after the worker's background tasks end, because agy resumes the turn when they do. If the worker deliberately leaves one running, such as a dev server, add `--ignore-background`.
+- **Background tasks**: a turn finishes only after the worker's background tasks end, because agy resumes the turn when they do. If the worker deliberately leaves one running, such as a dev server, add `--ignore-background`. In the `background` state the worker still takes input at once, and its tasks keep running: use `steer` to change the work in progress, so your existing wait stays valid, or `send` to start a new turn, which returns `backgroundTasks: true`. `interrupt` cannot stop background tasks; `steer` the worker to stop them. `compact` needs an idle worker.
 - **`needs_input`**: the worker shows a question or approval, and the result includes its screen. Pick with `answer THREAD --option N`, then wait on the same turn again. Take approvals and user decisions to the user.
-- **`steer`** delivers at the worker's next step and stays in the same turn. Use it only while the turn is running.
-- **`send` refuses** with `"dispatched": false` when the worker is busy, its input box holds a draft, or the pane is in copy mode. Never clear someone's draft; ask the user. `screen THREAD` shows the pane.
+- **`steer`** delivers at the worker's next step and stays in the same turn. It works while the turn is `running` or `background`. `delivered: false` means the worker has not read it yet; check with `read` and do not repeat it.
+- **`send` refuses** with `"dispatched": false` when a turn is running, its input box holds a draft, or the pane is in copy mode. Never clear someone's draft; ask the user. `screen THREAD` shows the pane.
 - **`compact`** returns a turn ID. Wait on it before the next `send`.
 - Dispatch journals are on the worker host in `/tmp/agent-work/codex-app-server/agy`; set `AGY_WORKER_DIR` there to move them.
 

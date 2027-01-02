@@ -126,6 +126,60 @@ class WaitTests(Base):
         self.assertEqual(caught.exception.details["pairs"][0]["state"], "background")
 
 
+class InputTests(Base):
+    def call(self, func, state, queues=False):
+        """Run one input command against a fake worker; returns (result or error, keys sent)."""
+        keys, rows, screen, now = [], [user(0, "a"), model(1, "ok")], [""], [state]
+
+        def tmux(cmd, *args, **_):
+            if cmd == "send-keys":
+                keys.append(args[-1])
+                if args[-1] == "Enter" and queues:
+                    screen[0] = "1 queued, alt+m to send"
+                elif args[-1] in ("Enter", "M-m"):
+                    rows.append(user(len(rows), "new"))
+                    screen[0], now[0] = "", "running"
+            return ""
+        worker = mock.Mock(pane="%1", socket="/s", data=self.root, tmux=tmux,
+                           conversation=lambda: CONV, screen=lambda n: screen[0], prompt=lambda: "empty")
+        out = io.StringIO()
+        with mock.patch.object(agy, "find_worker", lambda t: worker), \
+                mock.patch.object(agy, "run_state", lambda *a: now[0]), \
+                mock.patch.object(agy, "transcript", lambda *a: list(rows)), \
+                mock.patch.object(agy, "type_text", lambda *a, **k: None), contextlib.redirect_stdout(out):
+            try:
+                result = func()
+            except agy.CommandError as exc:
+                return exc.details, keys
+        return result or json.loads(out.getvalue()), keys
+
+    def test_background_worker_takes_input(self):
+        args = mock.Mock(thread_id=CONV, prompt="new", turn_id=0)
+        for queues, keys in ((False, ["Enter"]), (True, ["Enter", "M-m"])):  # True: it woke up just before Enter
+            with self.subTest(queues=queues):
+                result, sent = self.call(lambda: agy.dispatch(CONV, "new"), "background", queues)
+                self.assertEqual((result["turnId"], result["backgroundTasks"], sent), ("2", True, keys))
+                result, sent = self.call(lambda: agy.cmd_steer(args), "background", queues)
+                self.assertEqual((result["delivered"], sent), (True, keys))
+        self.assertIn(agy.digest("new"), agy.steer_file(CONV).read_text())
+        result, _ = self.call(lambda: agy.dispatch(CONV, "new"), "idle")
+        self.assertNotIn("backgroundTasks", result)
+
+    def test_refusals_send_no_keys(self):
+        args = mock.Mock(thread_id=CONV, prompt="new", turn_id=None)
+        cases = [
+            (lambda: agy.dispatch(CONV, "new"), "running", "worker_busy"),
+            (lambda: agy.dispatch(CONV, "new"), "needs_input", "worker_busy"),
+            (lambda: agy.cmd_compact(args), "background", "worker_busy"),
+            (lambda: agy.cmd_steer(args), "idle", "no_active_turn"),
+            (lambda: agy.cmd_interrupt(args), "background", "no_active_turn"),
+        ]
+        for func, state, error in cases:
+            with self.subTest(state=state, error=error):
+                result, keys = self.call(func, state)
+                self.assertEqual((result["error"], keys), (error, []))
+
+
 class SshTests(Base):
     def run_main(self, argv, codes):
         calls = []
